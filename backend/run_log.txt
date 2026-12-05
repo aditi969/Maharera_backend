@@ -1,0 +1,16 @@
+[2026-12-03 15:41:22] [MainThread] ⚠️ Promoter Past Experience Details not available: none
+[2026-12-03 15:41:54] [MainThread] ⚠️ Promoter Past Experience Details not available: Message: 
+
+[2026-12-03 16:00:39] [MainThread] ⚠️ Promoter Past Experience Details not available: Message: 
+
+[2026-12-03 16:00:45] [MainThread] ⚠️ Promoter Past Experience Details not available: Message: 
+
+[2026-12-03 16:30:05] [MainThread] ⚠️ Promoter Past Experience Details not available: Message: 
+
+[2026-12-03 16:30:11] [MainThread] ⚠️ Promoter Past Experience Details not available: Message: 
+
+[2026-12-03 16:30:51] [MainThread] ⚠️ Promoter Past Experience Details not available: Message: 
+
+[2026-12-03 16:30:57] [MainThread] ⚠️ Promoter Past Experience Details not available: Message: 
+
+[2026-12-03 19:14:36] [MainThread] 🔄 Updating existing CSV row for RERA ID 'P51900000070' in C:\Users\vsjc\AppData\Local\Temp\pytest-of-vsjc\pytest-0\test_csv_writer_inplace_update0\test_output.csv (no duplicate row).

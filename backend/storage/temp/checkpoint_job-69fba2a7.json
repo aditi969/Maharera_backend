@@ -1,0 +1,31 @@
+{
+  "scraped_projects": [
+    "https://maharerait.maharashtra.gov.in/public/project/view/3",
+    "https://maharerait.maharashtra.gov.in/public/project/view/4",
+    "https://maharerait.maharashtra.gov.in/public/project/view/5",
+    "https://maharerait.maharashtra.gov.in/public/project/view/25",
+    "https://maharerait.maharashtra.gov.in/public/project/view/80",
+    "https://maharerait.maharashtra.gov.in/public/project/view/82",
+    "https://maharerait.maharashtra.gov.in/public/project/view/138",
+    "https://maharerait.maharashtra.gov.in/public/project/view/166",
+    "https://maharerait.maharashtra.gov.in/public/project/view/228",
+    "https://maharerait.maharashtra.gov.in/public/project/view/256"
+  ],
+  "scraped_ids": [
+    "P51700000002",
+    "P51700000001",
+    "P51700002065",
+    "P51700001636",
+    "P51700002939",
+    "P51700000644",
+    "P51700000829",
+    "P51700000053",
+    "P51700000095",
+    "P51700000006"
+  ],
+  "completed_pages": [
+    1
+  ],
+  "last_interrupted": null,
+  "job_start_page": 1
+}
