@@ -101,7 +101,7 @@ def _serialize_job(job: Any, latest_warn: Optional[str] = None) -> ScrapeJobResp
         or summary.get("latest_warning_or_error")
         or latest_warn
     )
-    if dto.status in ("PENDING", "STARTING", "RUNNING"):
+    if dto.status in ("PENDING", "STARTING", "RUNNING", "CANCELLING"):
         dto.completed_at = None
     return dto
 
@@ -158,7 +158,7 @@ def get_job_logs(job_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/cancel/{job_id}")
-def cancel_scraping_job(job_id: str):
+def cancel_scraping_job(job_id: str, db: Session = Depends(get_db)):
     """Request graceful cancellation of a running scraping job."""
     service = ScraperService.get_instance()
     success = service.cancel_job(job_id)
@@ -167,7 +167,16 @@ def cancel_scraping_job(job_id: str):
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Job '{job_id}' is not currently running or cannot be cancelled."
         )
-    return {"message": f"Cancellation requested for job '{job_id}'", "status": "CANCELLING"}
+    job = ScraperRepository(db).get_job(job_id)
+    if not job:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Job '{job_id}' no longer exists.",
+        )
+    return {
+        "message": f"Cancellation request processed for job '{job_id}'",
+        "status": job.status,
+    }
 
 
 @router.post("/retry/{job_id}", response_model=ScrapeJobResponse, status_code=status.HTTP_201_CREATED)

@@ -92,6 +92,15 @@ class Project(Base):
     # Search result metadata
     organization: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     last_modified: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    created_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=True
+    )
+    updated_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=True
+    )
+    scraped_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=True
+    )
     commencing_from: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     leftmost_date: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     ending_with: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)

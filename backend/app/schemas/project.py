@@ -27,6 +27,7 @@ class ProjectListItem(BaseModel):
     project_completion_date_revised: Optional[date] = None
     validation_status: Optional[str] = None
     created_at: Optional[datetime] = None
+    scraped_at: Optional[datetime] = None
 
 
 class ProjectResponse(BaseModel):

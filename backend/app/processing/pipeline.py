@@ -4,11 +4,11 @@ Preserves exact source data and extraction metadata while recording validation f
 """
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
+from app.core.timezone_utils import now_ist
 from app.models.models import Project, ScrapeJob, ScrapeLog
 from app.processing.validator import validate_project_record
 
@@ -46,6 +46,7 @@ class IngestionPipeline:
                     if (val is None or val == "" or val == {} or val == []) and (old_val is not None and old_val != "" and old_val != {} and old_val != []):
                         continue
                     setattr(existing, key, val)
+            existing.scraped_at = now_ist()
             project = existing
         else:
             project = Project(**valid_cleaned)

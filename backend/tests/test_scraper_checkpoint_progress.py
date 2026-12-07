@@ -1,16 +1,20 @@
 from datetime import date
+import threading
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pandas as pd
 
 import scraper.core.worker as worker_module
+import app.services.scraper_service as scraper_service_module
+import app.services.scraper_runner as scraper_runner_module
 from scraper.core.checkpoint import CheckpointManager
 from scraper.core.config import ScraperConfig
 from scraper.core.logger import ScraperLogger
 from scraper.core.worker import ScraperWorker
 from app.api.routes.scraper import get_job_scraped_projects
 from app.models.models import Project, ScrapeJob
+from app.services.scraper_service import ScraperService
 
 
 def build_checkpoint_manager(tmp_path):
@@ -107,6 +111,37 @@ def build_checkpoint_data():
         "last_interrupted": None,
         "job_start_page": 1,
     }
+
+
+def patch_cancellation_database(monkeypatch, job):
+    class FakeSession:
+        def commit(self):
+            pass
+
+        def close(self):
+            pass
+
+    class FakeRepository:
+        def __init__(self, _session):
+            self.job = job
+
+        def get_job(self, _job_id):
+            return self.job
+
+        def get_job_for_update(self, _job_id):
+            return self.job
+
+        def update_job_status(self, _job_id, status, **values):
+            self.job.status = status
+            for key, value in values.items():
+                setattr(self.job, key, value)
+            return self.job
+
+        def add_log(self, *_args, **_kwargs):
+            pass
+
+    monkeypatch.setattr(scraper_service_module, "SessionLocal", FakeSession)
+    monkeypatch.setattr(scraper_service_module, "ScraperRepository", FakeRepository)
 
 
 def test_unique_extractions_and_page_progress_are_independent(tmp_path):
@@ -275,6 +310,194 @@ def test_extracted_rera_id_replaces_temporary_discovery_key(tmp_path):
     assert summary["total_discovered"] == 1
     assert summary["project_records"][0]["rera_id"] == "P52000000017"
     assert summary["project_records"][0]["status"] == "SCRAPED_OK"
+
+
+def test_cancelled_navigation_stops_before_persisting_project(tmp_path, monkeypatch):
+    worker = build_mocked_worker(tmp_path, monkeypatch)
+    cancel_event = threading.Event()
+    driver = Mock()
+    driver.get.side_effect = lambda _url: cancel_event.set()
+    worker.browser_manager.get_thread_driver.return_value = driver
+
+    success, result = worker.scrape_single_project_task(
+        build_task(1, "P52000000999"),
+        build_checkpoint_data(),
+        cancel_event,
+    )
+
+    assert not success
+    assert result is None
+    worker.on_record_scraped.assert_not_called()
+    assert worker.checkpoint_manager.get_summary_stats()["successfully_scraped"] == 0
+    worker.browser_manager.close_thread_driver.assert_called_once()
+
+
+def test_pre_cancelled_job_does_not_create_browser(tmp_path, monkeypatch):
+    worker = build_mocked_worker(tmp_path, monkeypatch)
+    cancel_event = threading.Event()
+    cancel_event.set()
+
+    result = worker.run_scrape(page_start=1, page_end=1, cancel_event=cancel_event)
+
+    assert result.empty
+    worker.browser_manager.create_driver.assert_not_called()
+
+
+def test_runner_observes_persisted_cancellation_request(monkeypatch):
+    class FakeQuery:
+        def filter(self, *_args):
+            return self
+
+        def scalar(self):
+            return "CANCELLING"
+
+    class FakeSession:
+        def query(self, *_args):
+            return FakeQuery()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(scraper_runner_module, "SessionLocal", FakeSession)
+    cancel_event = threading.Event()
+
+    scraper_runner_module.monitor_cancel_request(
+        "job-cancel-requested",
+        cancel_event,
+        threading.Event(),
+        poll_interval=0,
+    )
+
+    assert cancel_event.is_set()
+
+
+def test_progress_snapshot_and_pipe_output_happen_before_job_row_lock(monkeypatch):
+    events = []
+    job = SimpleNamespace(
+        current_page=1,
+        summary_json=None,
+        projects_found=0,
+        projects_extracted=0,
+        projects_failed=0,
+    )
+
+    class FakeQuery:
+        def filter(self, *_args):
+            return self
+
+        def with_for_update(self):
+            events.append("row_lock")
+            return self
+
+        def first(self):
+            return job
+
+    class FakeSession:
+        def query(self, *_args):
+            return FakeQuery()
+
+        def commit(self):
+            events.append("commit")
+
+        def rollback(self):
+            raise AssertionError("progress update should not fail")
+
+        def close(self):
+            events.append("close")
+
+    class FakeCheckpoint:
+        def get_summary_stats(self):
+            assert "row_lock" not in events
+            events.append("stats")
+            return {
+                "total_discovered": 3,
+                "successfully_scraped": 2,
+                "failed_projects": 1,
+            }
+
+    worker = SimpleNamespace(checkpoint_manager=FakeCheckpoint())
+
+    def fake_print(*_args, **_kwargs):
+        assert "row_lock" not in events
+        events.append("pipe_output")
+
+    monkeypatch.setattr(scraper_runner_module, "SessionLocal", FakeSession)
+    monkeypatch.setattr(scraper_runner_module, "print", fake_print, raising=False)
+
+    scraper_runner_module.persist_job_progress_event(
+        "job-progress",
+        {"type": "page_started", "page": 2},
+        worker,
+    )
+
+    assert events == ["stats", "pipe_output", "row_lock", "commit", "close"]
+    assert job.current_page == 2
+    assert job.projects_found == 3
+    assert job.projects_extracted == 2
+    assert job.projects_failed == 1
+
+
+def test_cancel_job_is_idempotent_while_cancelling(monkeypatch):
+    job = SimpleNamespace(status="CANCELLING")
+    patch_cancellation_database(monkeypatch, job)
+    service = ScraperService()
+
+    assert service.cancel_job("job-cancelling")
+    assert job.status == "CANCELLING"
+
+
+def test_cancel_job_reconciles_stale_running_record_without_process(monkeypatch):
+    job = SimpleNamespace(status="RUNNING", completed_at=None)
+    patch_cancellation_database(monkeypatch, job)
+    process = Mock()
+    process.poll.return_value = 0
+    service = ScraperService()
+    service.active_processes["job-stale"] = process
+
+    assert service.cancel_job("job-stale")
+    assert job.status == "CANCELLED"
+    assert job.completed_at is not None
+    process.terminate.assert_not_called()
+
+
+def test_cancel_remains_stopping_until_process_finalizer(monkeypatch):
+    job = SimpleNamespace(
+        status="RUNNING",
+        completed_at=None,
+        projects_extracted=0,
+        projects_failed=0,
+        started_at=None,
+        error_message=None,
+        summary_json=None,
+    )
+    patch_cancellation_database(monkeypatch, job)
+
+    class SlowProcess:
+        stdout = None
+        returncode = 0
+        terminated = False
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            self.terminated = True
+
+        def wait(self, timeout=None):
+            return 0
+
+    process = SlowProcess()
+    service = ScraperService()
+    service.active_processes["job-slow-stop"] = process
+
+    assert service.cancel_job("job-slow-stop")
+    assert job.status == "CANCELLING"
+    assert "job-slow-stop" in service.cancel_requested
+    assert not process.terminated
+
+    service._stream_process_output("job-slow-stop", process)
+    assert job.status == "CANCELLED"
+    assert "job-slow-stop" not in service.cancel_requested
 
 
 def test_job_projects_endpoint_hides_unextracted_rows_and_preserves_completion_date():

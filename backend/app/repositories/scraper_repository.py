@@ -24,6 +24,14 @@ class ScraperRepository:
     def get_job(self, job_id: str) -> Optional[ScrapeJob]:
         return self.session.query(ScrapeJob).filter(ScrapeJob.job_id == job_id).first()
 
+    def get_job_for_update(self, job_id: str) -> Optional[ScrapeJob]:
+        return (
+            self.session.query(ScrapeJob)
+            .filter(ScrapeJob.job_id == job_id)
+            .with_for_update()
+            .first()
+        )
+
     def list_jobs(self) -> List[ScrapeJob]:
         return self.session.query(ScrapeJob).order_by(ScrapeJob.created_at.desc()).all()
 
@@ -98,7 +106,7 @@ class ScraperRepository:
     def clear_all_jobs(self, include_running: bool = False) -> int:
         query = self.session.query(ScrapeJob)
         if not include_running:
-            query = query.filter(ScrapeJob.status.notin_(["STARTING", "RUNNING"]))
+            query = query.filter(ScrapeJob.status.notin_(["STARTING", "RUNNING", "CANCELLING"]))
         jobs = query.all()
         job_ids = [j.job_id for j in jobs]
         if job_ids:

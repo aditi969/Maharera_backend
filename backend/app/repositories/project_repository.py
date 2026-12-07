@@ -12,6 +12,11 @@ from app.models.models import Project
 from app.processing.validator import classify_cert_extraction_status
 
 
+def _normalized_text(column):
+    trimmed = func.regexp_replace(func.trim(func.coalesce(column, "")), r"\s+", " ", "g")
+    return func.lower(trimmed)
+
+
 class ProjectRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
@@ -53,9 +58,11 @@ class ProjectRepository:
             "district": Project.district,
             "project_status": Project.project_status,
             "rera_id": Project.rera_id,
+            "created_at": Project.created_at,
+            "scraped_at": Project.scraped_at,
         }
         sort_col = allowed_sort.get(sort_by, Project.date_of_registration)
-        order = sort_col.desc() if sort_dir.lower() == "desc" else sort_col.asc()
+        order = sort_col.desc().nullslast() if sort_dir.lower() == "desc" else sort_col.asc().nullslast()
 
         offset = max(0, (page - 1) * page_size)
         projects = q.order_by(order).offset(offset).limit(page_size).all()
@@ -88,18 +95,20 @@ class ProjectRepository:
 
     def get_overview_kpis(self) -> Dict[str, Any]:
         total = self.session.query(func.count(Project.rera_id)).scalar() or 0
+        normalized_status = _normalized_text(Project.project_status)
         active = self.session.query(func.count(Project.rera_id)).filter(
-            Project.project_status.ilike("%Active%")
+            normalized_status == "active"
         ).scalar() or 0
         completed = self.session.query(func.count(Project.rera_id)).filter(
-            Project.project_status.ilike("%Completed%")
+            normalized_status == "completed"
         ).scalar() or 0
-        districts = self.session.query(func.count(func.distinct(Project.district))).filter(
+        normalized_district = _normalized_text(Project.district)
+        districts = self.session.query(func.count(func.distinct(normalized_district))).filter(
             Project.district.isnot(None),
-            Project.district != ""
+            func.trim(Project.district) != ""
         ).scalar() or 0
 
-        latest = self.session.query(func.max(Project.last_modified)).scalar()
+        latest = self.session.query(func.max(Project.scraped_at)).scalar()
 
         return {
             "total_projects": total,
@@ -110,24 +119,46 @@ class ProjectRepository:
         }
 
     def get_district_stats(self) -> List[Dict[str, Any]]:
+        normalized_district = _normalized_text(Project.district)
         rows = (
-            self.session.query(Project.district, func.count(Project.rera_id).label("count"))
-            .filter(Project.district.isnot(None), Project.district != "")
-            .group_by(Project.district)
+            self.session.query(
+                normalized_district.label("normalized_district"),
+                func.min(
+                    func.nullif(
+                        func.regexp_replace(func.trim(Project.district), r"\s+", " ", "g"),
+                        "",
+                    )
+                ).label("district"),
+                func.count(Project.rera_id).label("count"),
+            )
+            .filter(Project.district.isnot(None), func.trim(Project.district) != "")
+            .group_by(normalized_district)
             .order_by(func.count(Project.rera_id).desc())
             .all()
         )
-        return [{"district": r[0].strip(), "count": r[1]} for r in rows if r[0] and r[0].strip()]
+        return [{"district": r[1], "count": int(r[2])} for r in rows if r[1]]
 
     def get_status_stats(self) -> List[Dict[str, Any]]:
+        normalized_status = _normalized_text(Project.project_status)
         rows = (
-            self.session.query(Project.project_status, func.count(Project.rera_id).label("count"))
-            .filter(Project.project_status.isnot(None), Project.project_status != "")
-            .group_by(Project.project_status)
+            self.session.query(
+                normalized_status.label("normalized_status"),
+                func.min(
+                    func.nullif(
+                        func.regexp_replace(func.trim(Project.project_status), r"\s+", " ", "g"),
+                        "",
+                    )
+                ).label("status"),
+                func.count(Project.rera_id).label("count"),
+            )
+            .group_by(normalized_status)
             .order_by(func.count(Project.rera_id).desc())
             .all()
         )
-        return [{"status": r[0].strip(), "count": r[1]} for r in rows if r[0] and r[0].strip()]
+        return [
+            {"status": r[1] or "Unknown", "count": int(r[2])}
+            for r in rows
+        ]
 
     def get_project_type_stats(self) -> List[Dict[str, Any]]:
         rows = (

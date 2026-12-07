@@ -75,6 +75,12 @@ def init_db():
         conn.execute(text("ALTER TABLE projects ADD COLUMN IF NOT EXISTS street_name VARCHAR(255);"))
         conn.execute(text("ALTER TABLE projects ADD COLUMN IF NOT EXISTS cert_date_source VARCHAR(255);"))
         conn.execute(text("ALTER TABLE projects ADD COLUMN IF NOT EXISTS cert_extraction_status VARCHAR(32);"))
+        conn.execute(text("ALTER TABLE projects ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ;"))
+        conn.execute(text("ALTER TABLE projects ALTER COLUMN created_at SET DEFAULT CURRENT_TIMESTAMP;"))
+        conn.execute(text("ALTER TABLE projects ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ;"))
+        conn.execute(text("ALTER TABLE projects ALTER COLUMN updated_at SET DEFAULT CURRENT_TIMESTAMP;"))
+        conn.execute(text("ALTER TABLE projects ADD COLUMN IF NOT EXISTS scraped_at TIMESTAMPTZ;"))
+        conn.execute(text("ALTER TABLE projects ALTER COLUMN scraped_at SET DEFAULT CURRENT_TIMESTAMP;"))
         cur_len = conn.execute(text(
             "SELECT character_maximum_length FROM information_schema.columns "
             "WHERE table_name = 'projects' AND column_name = 'cert_date_source';"

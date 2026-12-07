@@ -38,7 +38,7 @@ class ScraperWorker:
         config: Optional[ScraperConfig] = None,
         logger: Optional[ScraperLogger] = None,
         on_progress: Optional[Callable[[Dict[str, Any]], None]] = None,
-        on_record_scraped: Optional[Callable[[Dict[str, Any]], None]] = None,
+        on_record_scraped: Optional[Callable[[Dict[str, Any]], Optional[bool]]] = None,
         existing_projects_map: Optional[Dict[str, Dict[str, Any]]] = None,
     ):
         self.config = config or ScraperConfig()
@@ -107,12 +107,16 @@ class ScraperWorker:
                 )
 
                 driver.get(project_url)
+                if cancel_event and cancel_event.is_set():
+                    return False, None
                 driver.execute_script("document.body.style.zoom='75%'")
 
                 try:
                     WebDriverWait(driver, 10).until(EC.presence_of_element_located((By.ID, "captcahCanvas")))
                 except TimeoutException:
                     pass
+                if cancel_event and cancel_event.is_set():
+                    return False, None
 
                 from scraper.core.storage import get_temp_file_path
                 captcha_img_file = str(get_temp_file_path(f"captcha_p{page_number}_i{idx}_t{threading.get_ident()}.png"))
@@ -128,8 +132,14 @@ class ScraperWorker:
 
                 if not captcha_ok:
                     raise Exception("Captcha solve failed after retries")
+                if cancel_event and cancel_event.is_set():
+                    return False, None
 
                 df = self.project_extractor.extract_project_data(driver, organization=organization)
+                if cancel_event and cancel_event.is_set():
+                    return False, None
+                if df.empty:
+                    raise ValueError("Project extraction returned no data")
                 df["organization"] = organization
                 df["last_modified"] = last_modified
                 searched_district = (
@@ -148,6 +158,8 @@ class ScraperWorker:
                 df["source_url"] = project_url
 
                 cert_dates = self.cert_extractor.get_cert_dates_with_retries(driver, df=df)
+                if cancel_event and cancel_event.is_set():
+                    return False, None
                 for _k, _v in cert_dates.items():
                     df[_k] = _v
 
@@ -163,10 +175,24 @@ class ScraperWorker:
                     df["registration_number"] = target_rera_id
                     df["rera_id"] = target_rera_id
 
-                with self.checkpoint_manager.csv_lock:
-                    saved_df = self.csv_writer.save_scraped_project_row(
-                        df, self.config.output_csv, limit=self.config.excel_char_limit, is_update=is_update
-                    )
+                if cancel_event and cancel_event.is_set():
+                    return False, None
+
+                if self.on_record_scraped:
+                    persisted = self.on_record_scraped(df.iloc[0].to_dict())
+                    if persisted is False:
+                        if cancel_event and cancel_event.is_set():
+                            return False, None
+                        raise RuntimeError("Project data was not persisted by the ingestion callback")
+
+                try:
+                    with self.checkpoint_manager.csv_lock:
+                        saved_df = self.csv_writer.save_scraped_project_row(
+                            df, self.config.output_csv, limit=self.config.excel_char_limit, is_update=is_update
+                        )
+                except Exception as export_error:
+                    self.logger.warning(f"Project was persisted, but CSV export failed: {export_error}")
+                    saved_df = None
 
                 if rera_id:
                     proj_name_val = (
@@ -191,14 +217,6 @@ class ScraperWorker:
                 status_label = "updated" if is_update else "scraped"
                 self.logger.info(f"✅ Project {idx + 1} on page {page_number} {status_label} successfully! (RERA ID: {rera_id})")
 
-                # Ingestion callback (updates/inserts in DB)
-                if self.on_record_scraped and not df.empty:
-                    try:
-                        row_dict = df.iloc[0].to_dict()
-                        self.on_record_scraped(row_dict)
-                    except Exception as ing_e:
-                        self.logger.warning(f"Error in on_record_scraped callback: {ing_e}")
-
                 self._notify_progress("project_extracted", {
                     "page": page_number,
                     "project_index": idx,
@@ -212,6 +230,8 @@ class ScraperWorker:
                 return True, saved_df if is_new_success else None
 
             except Exception as e:
+                if cancel_event and cancel_event.is_set():
+                    return False, None
                 err_msg = str(e)
                 self.logger.warning(f"Project {idx + 1} on page {page_number} (attempt {attempt}/{self.config.max_project_retries}) error: {err_msg}")
                 self.checkpoint_manager.record_interrupted_project(
@@ -223,7 +243,14 @@ class ScraperWorker:
                     self.browser_manager.close_thread_driver()
 
                 if attempt < self.config.max_project_retries:
-                    time.sleep(self.config.retry_backoff_seconds * attempt + random.uniform(1, 2))
+                    retry_delay = self.config.retry_backoff_seconds * attempt + random.uniform(1, 2)
+                    if cancel_event and cancel_event.wait(retry_delay):
+                        return False, None
+                    if not cancel_event:
+                        time.sleep(retry_delay)
+            finally:
+                if cancel_event and cancel_event.is_set():
+                    self.browser_manager.close_thread_driver()
 
         self.logger.error(f"Project {idx + 1} on page {page_number} failed permanently after {self.config.max_project_retries} attempts.")
         self.checkpoint_manager.log_failed_project(page_number, idx, project_url, f"Failed after {self.config.max_project_retries} retries")
@@ -506,6 +533,9 @@ class ScraperWorker:
         # Pre-index existing projects for smart Last Modified Date checks (CSV priority)
         self.checkpoint_manager.load_existing_project_index(db_projects_map=self.existing_projects_map)
 
+        if cancel_event and cancel_event.is_set():
+            return pd.DataFrame()
+
         master_driver = self.browser_manager.create_driver(self.config.headless)
         combined_df = pd.DataFrame()
         consecutive_page_failures = 0
@@ -574,6 +604,8 @@ class ScraperWorker:
                 self._notify_progress("page_started", {"page": page, "total_pages": effective_end_page or detected_total_pages})
 
                 tasks = self.fetch_page_project_tasks(master_driver, page, checkpoint_data)
+                if cancel_event and cancel_event.is_set():
+                    break
                 if tasks:
                     self.logger.info(f"✅ Successfully loaded Page {page}. Found {len(tasks)} projects on page {page}.")
 

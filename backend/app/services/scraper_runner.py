@@ -10,8 +10,8 @@ import argparse
 import json
 import os
 import shutil
-import signal
 import sys
+import threading
 import traceback
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -48,6 +48,104 @@ from scraper.core.logger import ScraperLogger
 from scraper.core.worker import ScraperWorker
 
 
+def persist_job_progress_event(
+    job_id: str,
+    event: Dict[str, Any],
+    worker: ScraperWorker,
+) -> None:
+    event_type = event.get("type")
+    live_stats = None
+    try:
+        live_stats = worker.checkpoint_manager.get_summary_stats()
+        print(f"__JOB_STATS__:{json.dumps(live_stats)}", flush=True)
+    except Exception as stats_error:
+        print(
+            "[RUNNER] Could not read live scraper progress: "
+            f"{type(stats_error).__name__}",
+            flush=True,
+        )
+
+    update_db = SessionLocal()
+    try:
+        job_rec = (
+            update_db.query(ScrapeJob)
+            .filter(ScrapeJob.job_id == job_id)
+            .with_for_update()
+            .first()
+        )
+        if not job_rec:
+            return
+
+        if event_type == "page_started":
+            job_rec.current_page = event.get("page", job_rec.current_page)
+
+        if live_stats is not None:
+            job_rec.summary_json = live_stats
+            discovered = live_stats.get("total_discovered", 0)
+            extracted = live_stats.get(
+                "successfully_scraped",
+                live_stats.get("successful_scraped", 0),
+            )
+            if discovered > 0:
+                job_rec.projects_found = max(
+                    discovered,
+                    job_rec.projects_found or 0,
+                )
+            job_rec.projects_extracted = max(
+                job_rec.projects_extracted or 0,
+                extracted,
+            )
+            job_rec.projects_failed = live_stats.get("failed_projects", 0)
+
+        if event_type == "job_summary":
+            job_rec.summary_json = event.get("summary")
+            summary = event.get("summary") or {}
+            if "total_discovered" in summary:
+                job_rec.projects_found = summary["total_discovered"]
+        update_db.commit()
+    except Exception as progress_error:
+        update_db.rollback()
+        print(
+            "[RUNNER] Progress update failed: "
+            f"{type(progress_error).__name__}",
+            flush=True,
+        )
+    finally:
+        update_db.close()
+
+
+def monitor_cancel_request(
+    job_id: str,
+    cancel_event: threading.Event,
+    stop_event: threading.Event,
+    poll_interval: float = 0.5,
+) -> None:
+    while not stop_event.wait(poll_interval):
+        monitor_db = SessionLocal()
+        try:
+            status = (
+                monitor_db.query(ScrapeJob.status)
+                .filter(ScrapeJob.job_id == job_id)
+                .scalar()
+            )
+        except Exception as monitor_error:
+            print(
+                "[RUNNER] Cancellation monitor query failed: "
+                f"{type(monitor_error).__name__}",
+                flush=True,
+            )
+            continue
+        finally:
+            monitor_db.close()
+
+        if status in ("CANCELLING", "CANCELLED"):
+            cancel_event.set()
+            print("[RUNNER] Cancellation request observed.", flush=True)
+            return
+        if status not in ("STARTING", "RUNNING"):
+            return
+
+
 def run_isolated_scraper(
     job_id: str,
     district_name: str,
@@ -68,6 +166,7 @@ def run_isolated_scraper(
     scrape_all_pages: bool = False,
 ):
     print(f"[RUNNER] Starting isolated scrape process for Job {job_id} (PID: {os.getpid()})")
+    cancel_event = threading.Event()
 
     # Own database session
     if not district_code and district_name:
@@ -95,26 +194,22 @@ def run_isolated_scraper(
 
     # Update job state to RUNNING with exact Asia/Kolkata start timestamp
     try:
-        job = repo.get_job(job_id)
+        job = repo.get_job_for_update(job_id)
         if job:
-            job.status = "RUNNING"
-            if not job.started_at:
-                job.started_at = now_ist()
-            job.completed_at = None
+            if job.status in ("CANCELLING", "CANCELLED"):
+                cancel_event.set()
+            else:
+                job.status = "RUNNING"
+                if not job.started_at:
+                    job.started_at = now_ist()
+                job.completed_at = None
             db.commit()
     except Exception as e:
         print(f"[RUNNER] Error updating job to RUNNING: {e}")
 
     def log_callback(level: str, msg: str):
         try:
-            log_db = SessionLocal()
-            log_repo = ScraperRepository(log_db)
-            log_repo.add_log(job_id, level, msg)
-            log_db.commit()
-            log_db.close()
-        except Exception:
-            pass
-        try:
+            # ScraperService persists subprocess output; writing here duplicates logs and can block workers on DB locks.
             print(f"[{level}] {msg}", flush=True)
         except Exception:
             try:
@@ -124,68 +219,32 @@ def run_isolated_scraper(
                 pass
 
     def progress_callback(event: Dict[str, Any]):
-        event_type = event.get("type")
-        update_db = SessionLocal()
-        try:
-            job_rec = (
-                update_db.query(ScrapeJob)
-                .filter(ScrapeJob.job_id == job_id)
-                .with_for_update()
-                .first()
-            )
-            if job_rec:
-                if event_type == "page_started":
-                    job_rec.current_page = event.get("page", job_rec.current_page)
+        persist_job_progress_event(job_id, event, worker)
 
-                # Live synchronization of all smart metric counters on every event
-                try:
-                    live_stats = worker.checkpoint_manager.get_summary_stats()
-                    job_rec.summary_json = live_stats
-                    disc = live_stats.get("total_discovered", 0)
-                    suc = live_stats.get("successfully_scraped", live_stats.get("successful_scraped", 0))
-                    
-                    if disc > 0:
-                        job_rec.projects_found = max(disc, job_rec.projects_found or 0)
-                    job_rec.projects_extracted = max(job_rec.projects_extracted or 0, suc)
-                    job_rec.projects_failed = live_stats.get("failed_projects", 0)
+    def record_scraped_callback(row_dict: Dict[str, Any]) -> bool:
+        if cancel_event.is_set():
+            return False
 
-                    # Stream live stats to WebSocket subscribers via stdout
-                    print(f"__JOB_STATS__:{json.dumps(live_stats)}", flush=True)
-                except Exception:
-                    pass
-
-                if event_type == "job_summary":
-                    job_rec.summary_json = event.get("summary")
-                    summary = event.get("summary") or {}
-                    if "total_discovered" in summary:
-                        job_rec.projects_found = summary["total_discovered"]
-                update_db.commit()
-        except Exception as prog_e:
-            update_db.rollback()
-            print(f"[RUNNER] Progress update error: {prog_e}")
-        finally:
-            update_db.close()
-
-    def record_scraped_callback(row_dict: Dict[str, Any]):
+        live_stats = worker.checkpoint_manager.get_summary_stats()
         callback_db = SessionLocal()
         try:
-            callback_pipeline = IngestionPipeline(callback_db)
-            callback_pipeline.ingest_project(row_dict, job_id=job_id)
-
             job_rec = (
                 callback_db.query(ScrapeJob)
                 .filter(ScrapeJob.job_id == job_id)
                 .with_for_update()
                 .first()
             )
-            live_stats = worker.checkpoint_manager.get_summary_stats()
-            if job_rec:
-                job_rec.projects_extracted = max(
-                    job_rec.projects_extracted or 0,
-                    live_stats.get("successfully_scraped", 0),
-                )
-                job_rec.projects_failed = live_stats.get("failed_projects", 0)
-                job_rec.summary_json = live_stats
+            if not job_rec or job_rec.status in ("CANCELLING", "CANCELLED"):
+                if job_rec:
+                    cancel_event.set()
+                callback_db.rollback()
+                return False
+
+            callback_pipeline = IngestionPipeline(callback_db)
+            callback_pipeline.ingest_project(row_dict, job_id=job_id)
+
+            job_rec.projects_failed = live_stats.get("failed_projects", 0)
+            job_rec.summary_json = live_stats
             callback_db.commit()
 
             # Stream live scraped project details to frontend in real time
@@ -240,12 +299,13 @@ def run_isolated_scraper(
                 "decision_status": "UPDATED_RESCRAPED" if clean_rera_key in existing_projects_map else "SCRAPED_OK",
                 "total_buildings": total_bldgs,
                 "timestamp": now_ist().strftime("%H:%M:%S"),
-                "projects_extracted": live_stats.get("successfully_scraped", 0),
             }
             print(f"__PROJECT_SCRAPED__:{json.dumps(live_record)}", flush=True)
+            return True
         except Exception as ing_e:
             callback_db.rollback()
             log_callback("WARNING", f"Database incremental upsert error: {ing_e}")
+            raise
         finally:
             callback_db.close()
 
@@ -338,11 +398,25 @@ def run_isolated_scraper(
         existing_projects_map=existing_projects_map,
     )
 
+    cancellation_monitor_stop = threading.Event()
+
+    cancellation_monitor = threading.Thread(
+        target=monitor_cancel_request,
+        args=(job_id, cancel_event, cancellation_monitor_stop),
+        daemon=True,
+        name=f"CancellationMonitor-{job_id}",
+    )
+    cancellation_monitor.start()
+
     try:
         log_callback("INFO", f"Scraper worker initialized. Pages {start_page} to {end_page} for {district_name or folder_name}")
         log_callback("INFO", f"📁 Output directories: CSV -> {csv_dir.relative_to(PROJECT_ROOT)}, Excel -> {excel_dir.relative_to(PROJECT_ROOT)}")
         log_callback("INFO", f"💾 Target files: {named_csv.name}, {named_xlsx.name}, {named_sql.name}")
-        df = worker.run_scrape(page_start=start_page, page_end=end_page)
+        df = worker.run_scrape(
+            page_start=start_page,
+            page_end=end_page,
+            cancel_event=cancel_event,
+        )
 
         def project_model_to_export_dict(p: Project) -> Dict[str, Any]:
             def fmt_json(v):
@@ -513,7 +587,12 @@ def run_isolated_scraper(
 
         # Check final status
         check_db = SessionLocal()
-        final_job = check_db.query(ScrapeJob).filter(ScrapeJob.job_id == job_id).first()
+        final_job = (
+            check_db.query(ScrapeJob)
+            .filter(ScrapeJob.job_id == job_id)
+            .with_for_update()
+            .first()
+        )
         summary_stats = worker.checkpoint_manager.get_summary_stats()
         checkpoint_data = worker.checkpoint_manager.load_checkpoint()
         completed_pages = checkpoint_data.get("completed_pages", [])
@@ -525,7 +604,17 @@ def run_isolated_scraper(
         failed_projects_list = worker.checkpoint_manager.get_failed_projects()
         failed_projects_count = summary_stats.get("failed_projects", 0)
 
-        if final_job and final_job.status != "CANCELLED":
+        if final_job and final_job.status == "CANCELLING":
+            final_job.status = "CANCELLED"
+            final_job.error_message = None
+            final_job.completed_at = now_ist()
+            final_job.summary_json = summary_stats
+            final_job.projects_found = summary_stats.get("total_discovered", 0)
+            final_job.projects_extracted = summary_stats.get("successful_scraped", 0)
+            final_job.projects_failed = failed_projects_count
+            check_db.commit()
+            log_callback("WARNING", "Scraper stopped cleanly after cancellation.")
+        elif final_job and final_job.status != "CANCELLED":
             has_failed_pages = len(failed_pages) > 0
             has_failed_projects = failed_projects_count > 0
             run_err = summary_stats.get("run_error")
@@ -585,6 +674,8 @@ def run_isolated_scraper(
         except Exception:
             pass
     finally:
+        cancellation_monitor_stop.set()
+        cancellation_monitor.join(timeout=2)
         db.close()
         print(f"[RUNNER] Isolated scrape process for Job {job_id} terminated cleanly.")
 

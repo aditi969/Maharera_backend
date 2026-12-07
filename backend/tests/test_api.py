@@ -1,8 +1,10 @@
 """Unit and integration tests for RERA Insight backend."""
 import sys
 import os
+import time
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import func
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -79,6 +81,57 @@ def test_analytics_endpoints(db_session):
     assert isinstance(trend, list)
 
 
+def test_status_and_overview_aggregates_match_database_records(db_session):
+    service = ProjectService(db_session)
+    statuses = service.get_status_breakdown()
+    total_projects = db_session.query(func.count(Project.rera_id)).scalar() or 0
+    missing_status_count = (
+        db_session.query(func.count(Project.rera_id))
+        .filter(
+            (Project.project_status.is_(None))
+            | (func.trim(Project.project_status) == "")
+        )
+        .scalar()
+        or 0
+    )
+    overview = service.get_overview()
+
+    assert sum(item["count"] for item in statuses) == total_projects
+    assert overview["total_projects"] == total_projects
+    assert overview["active_projects"] == (
+        db_session.query(func.count(Project.rera_id))
+        .filter(func.lower(func.trim(Project.project_status)) == "active")
+        .scalar()
+        or 0
+    )
+    assert overview["completed_projects"] == (
+        db_session.query(func.count(Project.rera_id))
+        .filter(func.lower(func.trim(Project.project_status)) == "completed")
+        .scalar()
+        or 0
+    )
+    if missing_status_count:
+        assert next(item["count"] for item in statuses if item["status"] == "Unknown") == missing_status_count
+
+    districts = service.get_districts()
+    assert sum(item["count"] for item in districts) == (
+        db_session.query(func.count(Project.rera_id))
+        .filter(Project.district.isnot(None), func.trim(Project.district) != "")
+        .scalar()
+        or 0
+    )
+    assert overview["total_districts"] == len(districts)
+
+    recent = service.list_projects(
+        page=1,
+        page_size=max(total_projects, 1),
+        sort_by="scraped_at",
+        sort_dir="desc",
+    )
+    timestamps = [item.scraped_at for item in recent.data if item.scraped_at is not None]
+    assert timestamps == sorted(timestamps, reverse=True)
+
+
 def test_data_quality_metrics(db_session):
     service = ProjectService(db_session)
     dq = service.get_data_quality()
@@ -89,6 +142,8 @@ def test_data_quality_metrics(db_session):
 
 
 def test_scraper_job_lifecycle(db_session):
+    from app.api.routes.scraper import cancel_scraping_job
+
     repo = ScraperRepository(db_session)
     jobs = repo.list_jobs()
     assert len(jobs) >= 1
@@ -132,11 +187,19 @@ def test_scraper_detached_instance_fix_and_dto(db_session):
     assert job_dto["started_at"] is None
 
     # Cancel the started job cleanly
-    service.cancel_job(job_dto["job_id"])
-    db_session.expire_all()
-    cancelled_job = db_session.query(ScrapeJob).filter(
-        ScrapeJob.job_id == job_dto["job_id"]
-    ).one()
+    cancellation = cancel_scraping_job(job_dto["job_id"], db=db_session)
+    assert cancellation["status"] in ("CANCELLING", "CANCELLED")
+    deadline = time.monotonic() + 15
+    cancelled_job = None
+    while time.monotonic() < deadline:
+        db_session.expire_all()
+        cancelled_job = db_session.query(ScrapeJob).filter(
+            ScrapeJob.job_id == job_dto["job_id"]
+        ).one()
+        if cancelled_job.status == "CANCELLED":
+            break
+        time.sleep(0.1)
+    assert cancelled_job is not None
     assert cancelled_job.status == "CANCELLED"
     assert cancelled_job.completed_at is not None
 
@@ -153,7 +216,8 @@ def test_scraper_schema_page_validation():
 
 
 def test_scraper_worker_count_limit():
-    assert StartJobRequest(max_workers=4).max_workers == 4
+    for worker_count in range(1, 5):
+        assert StartJobRequest(max_workers=worker_count).max_workers == worker_count
     with pytest.raises(ValidationError):
         StartJobRequest(max_workers=5)
 

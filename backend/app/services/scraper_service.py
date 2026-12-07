@@ -69,7 +69,7 @@ class ScraperService:
             db_check = SessionLocal()
             try:
                 active = db_check.query(ScrapeJob).filter(
-                    ScrapeJob.status.in_(["STARTING", "RUNNING"])
+                    ScrapeJob.status.in_(["STARTING", "RUNNING", "CANCELLING"])
                 ).first()
                 if active:
                     raise ValueError(f"Job '{active.job_id}' is already {active.status}. Please wait or cancel it before starting another.")
@@ -294,15 +294,26 @@ class ScraperService:
                             "timestamp": now_ist().isoformat()
                         })
 
-                        # Always persist process output logs into DB so user can see them in UI
+                        log_db = None
                         try:
                             log_db = SessionLocal()
                             log_repo = ScraperRepository(log_db)
                             log_repo.add_log(job_id, level, line_str[:1000])
-                            log_db.commit()
-                            log_db.close()
-                        except Exception:
-                            pass
+                        except Exception as log_error:
+                            if log_db is not None:
+                                log_db.rollback()
+                            self.broadcast(job_id, {
+                                "type": "log",
+                                "level": "ERROR",
+                                "message": (
+                                    "Failed to persist scraper log "
+                                    f"({type(log_error).__name__})."
+                                ),
+                                "timestamp": now_ist().isoformat(),
+                            })
+                        finally:
+                            if log_db is not None:
+                                log_db.close()
             proc.wait()
         except Exception:
             pass
@@ -314,12 +325,14 @@ class ScraperService:
             db = SessionLocal()
             try:
                 repo = ScraperRepository(db)
-                job = repo.get_job(job_id)
-                if job:
-                    if job.status in ("STARTING", "RUNNING"):
-                        with self._lock:
-                            cancellation_requested = job_id in self.cancel_requested
-                            self.cancel_requested.discard(job_id)
+                with self._lock:
+                    job = repo.get_job_for_update(job_id)
+                    if job and job.status in ("STARTING", "RUNNING", "CANCELLING"):
+                        cancellation_requested = (
+                            job_id in self.cancel_requested
+                            or job.status == "CANCELLING"
+                        )
+                        self.cancel_requested.discard(job_id)
                         final_status = "CANCELLED" if cancellation_requested else "FAILED"
                         error_message = None if cancellation_requested else (
                             "Worker exited without recording a final status "
@@ -337,7 +350,9 @@ class ScraperService:
                             repo.add_log(job_id, "ERROR", error_message)
                         db.commit()
                         job = repo.get_job(job_id)
+                    self.cancel_requested.discard(job_id)
 
+                if job:
                     self.broadcast(job_id, {
                         "type": "complete",
                         "status": job.status,
@@ -348,54 +363,51 @@ class ScraperService:
                         "error_message": job.error_message,
                         "summary": job.summary_json,
                     })
-                with self._lock:
-                    self.cancel_requested.discard(job_id)
             finally:
                 db.close()
 
     def cancel_job(self, job_id: str) -> bool:
-        with self._lock:
-            proc = self.active_processes.get(job_id)
-
-        if not proc or proc.poll() is not None:
-            return False
-
-        with self._lock:
-            self.cancel_requested.add(job_id)
-
         db = SessionLocal()
+        proc: Optional[subprocess.Popen] = None
+        process_running = False
         try:
             repo = ScraperRepository(db)
-            repo.add_log(job_id, "WARNING", "Job cancellation requested by user.")
-            db.commit()
+            with self._lock:
+                job = repo.get_job_for_update(job_id)
+                if not job:
+                    return False
+                if job.status in ("CANCELLING", "CANCELLED"):
+                    return True
+                if job.status not in ("STARTING", "RUNNING"):
+                    return False
+                if job_id in self.cancel_requested:
+                    return True
+                proc = self.active_processes.get(job_id)
+                process_running = proc is not None and proc.poll() is None
+                if process_running:
+                    repo.update_job_status(job_id, "CANCELLING")
+                    repo.add_log(job_id, "WARNING", "Job cancellation requested by user.")
+                    self.cancel_requested.add(job_id)
+                else:
+                    repo.update_job_status(job_id, "CANCELLED", completed_at=now_ist())
+                    repo.add_log(
+                        job_id,
+                        "WARNING",
+                        "Job cancelled after its scraper process had already stopped.",
+                    )
         finally:
             db.close()
 
-        try:
-            proc.terminate()
-        except OSError:
-            with self._lock:
-                self.cancel_requested.discard(job_id)
-            raise
-
-        try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
+        if process_running and proc is not None:
             self.broadcast(job_id, {"type": "status", "status": "CANCELLING", "message": "Cancellation requested"})
             return True
 
-        db = SessionLocal()
-        try:
-            repo = ScraperRepository(db)
-            repo.update_job_status(job_id, "CANCELLED", completed_at=now_ist())
-            repo.add_log(job_id, "WARNING", "Scraper process stopped after cancellation.")
-            db.commit()
-        finally:
-            db.close()
         with self._lock:
             self.cancel_requested.discard(job_id)
-
-        self.broadcast(job_id, {"type": "status", "status": "CANCELLED", "message": "Scraper process stopped"})
+        self.broadcast(
+            job_id,
+            {"type": "status", "status": "CANCELLED", "message": "Scraper process already stopped"},
+        )
         return True
 
     def retry_job(self, job_id: str) -> Dict[str, Any]:
