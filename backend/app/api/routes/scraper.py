@@ -92,11 +92,27 @@ def start_scraping_job(req: StartJobRequest):
         )
 
 
+def _serialize_job(job: Any, latest_warn: Optional[str] = None) -> ScrapeJobResponse:
+    """Convert ScrapeJob ORM object to ScrapeJobResponse with real warning/error context."""
+    dto = ScrapeJobResponse.model_validate(job)
+    summary = dto.summary_json or {}
+    dto.latest_warning_or_error = (
+        dto.error_message
+        or summary.get("latest_warning_or_error")
+        or latest_warn
+    )
+    if dto.status in ("PENDING", "STARTING", "RUNNING"):
+        dto.completed_at = None
+    return dto
+
+
 @router.get("/jobs", response_model=List[ScrapeJobResponse])
 def list_scraping_jobs(db: Session = Depends(get_db)):
     """List all past and active scraping jobs."""
     repo = ScraperRepository(db)
-    return repo.list_jobs()
+    jobs = repo.list_jobs()
+    warnings_map = repo.get_latest_warnings_map([j.job_id for j in jobs])
+    return [_serialize_job(j, warnings_map.get(j.job_id)) for j in jobs]
 
 
 @router.delete("/jobs", status_code=status.HTTP_200_OK)
@@ -130,7 +146,8 @@ def get_scraping_job(job_id: str, db: Session = Depends(get_db)):
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Scrape job '{job_id}' not found."
         )
-    return job
+    warnings_map = repo.get_latest_warnings_map([job.job_id])
+    return _serialize_job(job, warnings_map.get(job.job_id))
 
 
 @router.get("/logs/{job_id}", response_model=List[ScrapeLogResponse])
@@ -150,7 +167,7 @@ def cancel_scraping_job(job_id: str):
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Job '{job_id}' is not currently running or cannot be cancelled."
         )
-    return {"message": f"Cancellation requested for job '{job_id}'", "status": "CANCELLED"}
+    return {"message": f"Cancellation requested for job '{job_id}'", "status": "CANCELLING"}
 
 
 @router.post("/retry/{job_id}", response_model=ScrapeJobResponse, status_code=status.HTTP_201_CREATED)
@@ -222,10 +239,6 @@ def get_job_scraped_projects(job_id: str, db: Session = Depends(get_db)):
     if rera_ids:
         db_projects = db.query(Project).filter(Project.rera_id.in_(rera_ids)).all()
 
-    # Only fallback to district for completed legacy jobs where summary wasn't stored
-    if not db_projects and not decisions_by_id and job.status == "COMPLETED" and (job.projects_extracted or 0) > 0 and job.district_name and job.district_name.lower() not in ("all", "all / any district", ""):
-        db_projects = db.query(Project).filter(Project.district.ilike(f"%{job.district_name.strip()}%")).limit(job.projects_extracted or 100).all()
-
     # Map db_projects by rera_id
     db_map = {p.rera_id.strip().upper(): p for p in db_projects if p.rera_id}
 
@@ -235,6 +248,32 @@ def get_job_scraped_projects(job_id: str, db: Session = Depends(get_db)):
     for rid, dec in decisions_by_id.items():
         processed_ids.add(rid)
         p = db_map.get(rid)
+        source_status = str(dec.get("status") or "").upper()
+        decision_status = source_status
+        if source_status == "NEW":
+            if not (p and job.status in ("COMPLETED", "COMPLETED_WITH_ERRORS")):
+                continue
+            decision_status = "SCRAPED_OK"
+        elif source_status == "UPDATED_SCRAPED_OK":
+            if not p:
+                continue
+            decision_status = "UPDATED_RESCRAPED"
+        elif source_status == "UPDATED_RESCRAPED":
+            updated_success = dec.get("action") == "Re-scraped" or (
+                job.status in ("COMPLETED", "COMPLETED_WITH_ERRORS") and p is not None
+            )
+            if not updated_success:
+                continue
+        elif source_status == "UPDATED_RESCRAPPED":
+            if not p:
+                continue
+            decision_status = "UPDATED_RESCRAPED"
+        elif source_status == "SCRAPED_OK":
+            if not p:
+                continue
+        elif source_status not in ("UNCHANGED_SKIPPED", "FAILED"):
+            continue
+
         raw = None
         if p:
             raw = {
@@ -281,22 +320,25 @@ def get_job_scraped_projects(job_id: str, db: Session = Depends(get_db)):
             id_list = p.building_details.get("Identification of Building", [])
             total_bldgs = len(id_list) if isinstance(id_list, list) else 1
 
+        completion_date = (
+            p.project_completion_date_revised or p.project_completion_date_original
+        ) if p else None
         items.append(ScrapedProjectItem(
             rera_id=rid,
             project_name=p.project_name if p else dec.get("project_name", ""),
-            project_status=p.project_status if p else "Active",
-            project_type=p.project_type if p else "Residential",
+            project_status=p.project_status if p else None,
+            project_type=p.project_type if p else None,
             district=p.district if p else job.district_name,
             taluka=p.taluka if p else None,
             locality=p.locality if p else None,
             pin_code=p.pin_code if p else None,
             promoter_details=p.promoter_details if p else None,
-            proposed_completion_date=str((p.project_completion_date_revised or p.project_completion_date_original) if p else ""),
+            proposed_completion_date=str(completion_date) if completion_date else None,
             last_modified=p.last_modified if p else dec.get("website_last_modified"),
             website_last_modified=dec.get("website_last_modified"),
             stored_last_modified=dec.get("existing_last_modified") or dec.get("stored_last_modified"),
             action=dec.get("action", "Scraped"),
-            decision_status=dec.get("status", "NEW"),
+            decision_status=decision_status,
             total_buildings=total_bldgs,
             bank_name=p.bank_name if p else None,
             raw_data=raw,
@@ -350,7 +392,7 @@ def get_job_scraped_projects(job_id: str, db: Session = Depends(get_db)):
 
     scraped_count = sum(
         1 for it in items
-        if it.decision_status in ("NEW", "UPDATED_RESCRAPED", "UPDATED_RESCRAPPED", "SCRAPED_OK")
+        if it.decision_status in ("UPDATED_RESCRAPED", "UPDATED_RESCRAPPED", "SCRAPED_OK")
     )
     skipped_count = sum(1 for it in items if it.decision_status == "UNCHANGED_SKIPPED")
     failed_count = sum(1 for it in items if it.decision_status == "FAILED")

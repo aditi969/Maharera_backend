@@ -176,3 +176,38 @@ class DataQualityCheck(Base):
     validation_fail_count: Mapped[int] = mapped_column(Integer, default=0)
     completeness_score: Mapped[float] = mapped_column(Float, default=0.0)
     metrics_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSON_TYPE, nullable=True)
+
+
+class WebsiteHealthCheck(Base):
+    __tablename__ = "website_health_checks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    status: Mapped[str] = mapped_column(
+        String(30), nullable=False, index=True
+    )  # WORKING, NOT_WORKING, BLOCKED
+    http_status_code: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    response_time_ms: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    target_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    issue_type: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    checked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+
+
+class SystemNotification(Base):
+    __tablename__ = "system_notifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    event_key: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    severity: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="INFO"
+    )  # CRITICAL, HIGH, WARNING, RECOVERY, INFO
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    website_status: Mapped[str] = mapped_column(String(30), nullable=False)
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    incident_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )

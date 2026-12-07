@@ -18,7 +18,7 @@ class ScraperConfig:
     end_page: Optional[int] = 2  # When None or 0, or scrape_all_pages=True, scrape until last page
     scrape_all_pages: bool = False  # When True, scrape all available pages automatically
 
-    max_workers: int = 1  # Default to 1 isolated browser worker for stability (max 2)
+    max_workers: int = 1  # Default to 1 isolated browser worker; the dashboard allows up to 4
 
     district_name: str = "Raigarh"
     pincode: str = ""

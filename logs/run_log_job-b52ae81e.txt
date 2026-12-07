@@ -1,0 +1,40 @@
+[2026-12-07 13:12:36] [MainThread] Loaded 96 existing project references from PostgreSQL database.
+[2026-12-07 13:12:43] [MainThread] 🚀 Launching scrape job in [Pages 1 to 1] mode for Palghar.
+[2026-12-07 13:12:43] [MainThread] ➡️ Starting scraping from page 1 (scope: page 1/1)...
+[2026-12-07 13:12:43] [MainThread] 📍 Resolved district_name='Palghar' -> project_district='990' (was '532').
+[2026-12-07 13:12:43] [MainThread] 🔗 Navigating directly to page 1 via URL (attempt 1/2): https://maharera.maharashtra.gov.in/projects-search-result?project_name=&project_location=&project_completion_date=&project_state=27&project_district=990&carpetAreas=&completionPercentages=&project_division=&page=1&op=Search
+[2026-12-07 13:12:59] [MainThread] 📍 District set to 'Palghar' (code=990).
+[2026-12-07 13:13:00] [MainThread] ✅ Successfully landed on page 1 via direct URL.
+[2026-12-07 13:13:00] [MainThread] Found 10 project sections on page 1 (preparing tasks for 10)
+[2026-12-07 13:13:00] [MainThread] [SMART CHECK] RERA ID: P99000003915
+[2026-12-07 13:13:00] [MainThread] [EXISTING DATE] Not Found
+[2026-12-07 13:13:00] [MainThread] [WEBSITE DATE] 06-08-2017
+[2026-12-07 13:13:00] [MainThread] [RESULT] New project. Proceeding to scrape.
+[2026-12-07 13:13:00] [MainThread] [SMART CHECK] RERA ID: P99000017141
+[2026-12-07 13:13:00] [MainThread] [EXISTING DATE] Not Found
+[2026-12-07 13:13:00] [MainThread] [WEBSITE DATE] 10-07-2024
+[2026-12-07 13:13:00] [MainThread] [RESULT] New project. Proceeding to scrape.
+[2026-12-07 13:13:00] [MainThread] [SMART CHECK] RERA ID: P99000004132
+[2026-12-07 13:13:00] [MainThread] [EXISTING DATE] Not Found
+[2026-12-07 13:13:00] [MainThread] [WEBSITE DATE] 08-08-2017
+[2026-12-07 13:13:00] [MainThread] [RESULT] New project. Proceeding to scrape.
+[2026-12-07 13:13:01] [MainThread] [SMART CHECK] RERA ID: P99000007481
+[2026-12-07 13:13:01] [MainThread] [EXISTING DATE] Not Found
+[2026-12-07 13:13:01] [MainThread] [WEBSITE DATE] 09-09-2021
+[2026-12-07 13:13:01] [MainThread] [RESULT] New project. Proceeding to scrape.
+[2026-12-07 13:13:02] [MainThread] [SMART CHECK] RERA ID: P99000002353
+[2026-12-07 13:13:02] [MainThread] [EXISTING DATE] Not Found
+[2026-12-07 13:13:02] [MainThread] [WEBSITE DATE] 31-07-2017
+[2026-12-07 13:13:02] [MainThread] [RESULT] New project. Proceeding to scrape.
+[2026-12-07 13:13:02] [MainThread] [SMART CHECK] RERA ID: P99000008958
+[2026-12-07 13:13:02] [MainThread] [EXISTING DATE] Not Found
+[2026-12-07 13:13:02] [MainThread] [WEBSITE DATE] 19-08-2017
+[2026-12-07 13:13:02] [MainThread] [RESULT] New project. Proceeding to scrape.
+[2026-12-07 13:13:03] [MainThread] [SMART CHECK] RERA ID: P99000005498
+[2026-12-07 13:13:03] [MainThread] [EXISTING DATE] Not Found
+[2026-12-07 13:13:03] [MainThread] [WEBSITE DATE] 11-08-2017
+[2026-12-07 13:13:03] [MainThread] [RESULT] New project. Proceeding to scrape.
+[2026-12-07 13:13:03] [MainThread] [SMART CHECK] RERA ID: P99000002118
+[2026-12-07 13:13:03] [MainThread] [EXISTING DATE] Not Found
+[2026-12-07 13:13:03] [MainThread] [WEBSITE DATE] 31-07-2017
+[2026-12-07 13:13:03] [MainThread] [RESULT] New project. Proceeding to scrape.

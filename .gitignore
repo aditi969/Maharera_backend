@@ -1,0 +1,13 @@
+/backend/.env
+/backend/.venv/
+/backend/**/__pycache__/
+/backend/*.py[cod]
+/backend/.pytest_cache/
+/backend/**/.pytest_cache/
+/backend/logs/
+/backend/run_log.txt
+/backend/storage/temp/
+/backend/storage/csv/processed/
+/backend/storage/csv/exports/
+/backend/storage/excel/processed/
+/backend/scraper/outputs/

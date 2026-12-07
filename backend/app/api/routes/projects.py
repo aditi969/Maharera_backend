@@ -144,7 +144,7 @@ def get_project_locations(
     project_type: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
 ):
-    """Retrieve only projects that have valid geographic coordinates for interactive map plotting."""
+    """Retrieve projects with district data for district-level map plotting."""
     service = ProjectService(db)
     return service.get_locations(district=district, status=status, project_type=project_type)
 

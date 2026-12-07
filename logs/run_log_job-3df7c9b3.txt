@@ -1,0 +1,160 @@
+[2026-12-07 11:11:46] [MainThread] Loaded 109 existing project references from PostgreSQL database.
+[2026-12-07 11:11:52] [MainThread] 🚀 Launching scrape job in [Pages 1 to 1] mode for Palghar.
+[2026-12-07 11:11:52] [MainThread] ➡️ Starting scraping from page 1 (scope: page 1/1)...
+[2026-12-07 11:11:52] [MainThread] 📍 Resolved district_name='Palghar' -> project_district='990' (was '532').
+[2026-12-07 11:11:52] [MainThread] 🔗 Navigating directly to page 1 via URL (attempt 1/2): https://maharera.maharashtra.gov.in/projects-search-result?project_name=&project_location=&project_completion_date=&project_state=27&project_district=990&carpetAreas=&completionPercentages=&project_division=&page=1&op=Search
+[2026-12-07 11:12:02] [MainThread] 📍 District set to 'Palghar' (code=990).
+[2026-12-07 11:12:02] [MainThread] ✅ Successfully landed on page 1 via direct URL.
+[2026-12-07 11:12:02] [MainThread] Found 10 project sections on page 1 (preparing tasks for 10)
+[2026-12-07 11:12:03] [MainThread] [SMART CHECK] RERA ID: P99000003915
+[2026-12-07 11:12:03] [MainThread] [EXISTING DATE] Not Found
+[2026-12-07 11:12:03] [MainThread] [WEBSITE DATE] 06-08-2017
+[2026-12-07 11:12:03] [MainThread] [RESULT] New project. Proceeding to scrape.
+[2026-12-07 11:12:03] [MainThread] [SMART CHECK] RERA ID: P99000017141
+[2026-12-07 11:12:03] [MainThread] [EXISTING DATE] Not Found
+[2026-12-07 11:12:03] [MainThread] [WEBSITE DATE] 10-07-2024
+[2026-12-07 11:12:03] [MainThread] [RESULT] New project. Proceeding to scrape.
+[2026-12-07 11:12:04] [MainThread] [SMART CHECK] RERA ID: P99000004132
+[2026-12-07 11:12:04] [MainThread] [EXISTING DATE] Not Found
+[2026-12-07 11:12:04] [MainThread] [WEBSITE DATE] 08-08-2017
+[2026-12-07 11:12:04] [MainThread] [RESULT] New project. Proceeding to scrape.
+[2026-12-07 11:12:04] [MainThread] [SMART CHECK] RERA ID: P99000007481
+[2026-12-07 11:12:04] [MainThread] [EXISTING DATE] Not Found
+[2026-12-07 11:12:04] [MainThread] [WEBSITE DATE] 09-09-2021
+[2026-12-07 11:12:04] [MainThread] [RESULT] New project. Proceeding to scrape.
+[2026-12-07 11:12:05] [MainThread] [SMART CHECK] RERA ID: P99000002353
+[2026-12-07 11:12:05] [MainThread] [EXISTING DATE] Not Found
+[2026-12-07 11:12:05] [MainThread] [WEBSITE DATE] 31-07-2017
+[2026-12-07 11:12:05] [MainThread] [RESULT] New project. Proceeding to scrape.
+[2026-12-07 11:12:05] [MainThread] [SMART CHECK] RERA ID: P99000008958
+[2026-12-07 11:12:05] [MainThread] [EXISTING DATE] Not Found
+[2026-12-07 11:12:05] [MainThread] [WEBSITE DATE] 19-08-2017
+[2026-12-07 11:12:05] [MainThread] [RESULT] New project. Proceeding to scrape.
+[2026-12-07 11:12:06] [MainThread] [SMART CHECK] RERA ID: P99000005498
+[2026-12-07 11:12:06] [MainThread] [EXISTING DATE] Not Found
+[2026-12-07 11:12:06] [MainThread] [WEBSITE DATE] 11-08-2017
+[2026-12-07 11:12:06] [MainThread] [RESULT] New project. Proceeding to scrape.
+[2026-12-07 11:12:06] [MainThread] [SMART CHECK] RERA ID: P99000002118
+[2026-12-07 11:12:06] [MainThread] [EXISTING DATE] Not Found
+[2026-12-07 11:12:06] [MainThread] [WEBSITE DATE] 31-07-2017
+[2026-12-07 11:12:06] [MainThread] [RESULT] New project. Proceeding to scrape.
+[2026-12-07 11:12:07] [MainThread] [SMART CHECK] RERA ID: P99000001663
+[2026-12-07 11:12:07] [MainThread] [EXISTING DATE] Not Found
+[2026-12-07 11:12:07] [MainThread] [WEBSITE DATE] 17-03-2018
+[2026-12-07 11:12:07] [MainThread] [RESULT] New project. Proceeding to scrape.
+[2026-12-07 11:12:07] [MainThread] [SMART CHECK] RERA ID: P99000007365
+[2026-12-07 11:12:07] [MainThread] [EXISTING DATE] Not Found
+[2026-12-07 11:12:07] [MainThread] [WEBSITE DATE] 09-09-2021
+[2026-12-07 11:12:07] [MainThread] [RESULT] New project. Proceeding to scrape.
+[2026-12-07 11:12:07] [MainThread] ✅ Successfully loaded Page 1. Found 10 projects on page 1.
+[2026-12-07 11:12:07] [MainThread] 📊 Detected pagination from div.pagination attributes: 2699 total records (270 pages).
+[2026-12-07 11:12:07] [MainThread] ⚡ Launching ThreadPoolExecutor with 1 workers for 10 project tasks on page 1...
+[2026-12-07 11:12:07] [ScraperWorker_0] 🚀 Opening new project 1 on page 1: P99000003915
+[2026-12-07 11:12:08] [ScraperWorker_0] 🌐 Initializing dedicated Chrome WebDriver for worker thread...
+[2026-12-07 11:12:16] [ScraperWorker_0] 🔎 Captcha OCR attempt 1 -> '4D75DK'
+[2026-12-07 11:12:23] [ScraperWorker_0] ✅ Captcha accepted.
+[2026-12-07 11:12:41] [ScraperWorker_0] [CERT] 264 Extracted PDF dates -> {'commencing_from': '06-08-2017', 'leftmost_date': '06-08-2017', 'ending_with': '28-02-2019'} | sources={'commencing_from': 'PDF_TEXT', 'leftmost_date': 'PDF_TEXT', 'ending_with': 'PDF_TEXT'}
+[2026-12-07 11:12:41] [ScraperWorker_0] [CERT] FINAL DATES: {'commencing_from': '06-08-2017', 'leftmost_date': '06-08-2017', 'ending_with': '28-02-2019', 'cert_date_source': 'commencing_from=PDF_TEXT; leftmost_date=PDF_TEXT; ending_with=PDF_TEXT', 'cert_extraction_status': 'SUCCESS'}
+[2026-12-07 11:12:41] [ScraperWorker_0] ✅ Project 1 on page 1 scraped successfully! (RERA ID: P99000003915)
+[2026-12-07 11:12:41] [ScraperWorker_0] 🚀 Opening new project 2 on page 1: P99000017141
+[2026-12-07 11:12:44] [ScraperWorker_0] 🔎 Captcha OCR attempt 1 -> '9INK18'
+[2026-12-07 11:12:46] [ScraperWorker_0] ❌ Invalid captcha, retrying automatically...
+[2026-12-07 11:12:48] [ScraperWorker_0] 🔎 Captcha OCR attempt 2 -> 'BOLFDO'
+[2026-12-07 11:12:51] [ScraperWorker_0] ❌ Invalid captcha, retrying automatically...
+[2026-12-07 11:12:54] [ScraperWorker_0] 🔎 Captcha OCR attempt 3 -> 'L7EOILJ'
+[2026-12-07 11:12:56] [ScraperWorker_0] ❌ Invalid captcha, retrying automatically...
+[2026-12-07 11:12:58] [ScraperWorker_0] 🔄 Refreshing captcha (refresh round 1/1)...
+[2026-12-07 11:13:01] [ScraperWorker_0] 🔎 Captcha OCR attempt 1 -> 'STOCIJ'
+[2026-12-07 11:13:03] [ScraperWorker_0] ❌ Invalid captcha, retrying automatically...
+[2026-12-07 11:13:06] [ScraperWorker_0] 🔎 Captcha OCR attempt 2 -> 'GIGKL6'
+[2026-12-07 11:13:08] [ScraperWorker_0] ❌ Invalid captcha, retrying automatically...
+[2026-12-07 11:13:10] [ScraperWorker_0] 🔎 Captcha OCR attempt 3 -> '4KG9EG'
+[2026-12-07 11:13:18] [ScraperWorker_0] ✅ Captcha accepted.
+[2026-12-07 11:13:33] [ScraperWorker_0] [CERT] 269 Form F Extension Certificate parsed -> {'commencing_from': None, 'leftmost_date': '10-07-2024', 'ending_with': '31-05-2025'} | sources={'commencing_from': 'NOT_IN_FORM_F', 'leftmost_date': 'PDF_TEXT', 'ending_with': 'PDF_TEXT'}
+[2026-12-07 11:13:33] [ScraperWorker_0] [CERT] FINAL DATES: {'commencing_from': None, 'leftmost_date': '10-07-2024', 'ending_with': '31-05-2025', 'cert_date_source': 'commencing_from=NOT_IN_FORM_F; leftmost_date=PDF_TEXT; ending_with=PDF_TEXT', 'cert_extraction_status': 'SUCCESS'}
+[2026-12-07 11:13:33] [ScraperWorker_0] ✅ Project 2 on page 1 scraped successfully! (RERA ID: P99000017141)
+[2026-12-07 11:13:33] [ScraperWorker_0] 🚀 Opening new project 3 on page 1: P99000004132
+[2026-12-07 11:13:35] [ScraperWorker_0] 🔎 Captcha OCR attempt 1 -> 'TO9F22'
+[2026-12-07 11:13:37] [ScraperWorker_0] ❌ Invalid captcha, retrying automatically...
+[2026-12-07 11:13:40] [ScraperWorker_0] 🔎 Captcha OCR attempt 2 -> 'E2J438'
+[2026-12-07 11:13:47] [ScraperWorker_0] ✅ Captcha accepted.
+[2026-12-07 11:14:04] [ScraperWorker_0] [CERT] 636 Extracted PDF dates -> {'commencing_from': '08-08-2017', 'leftmost_date': '08-08-2017', 'ending_with': '31-12-2018'} | sources={'commencing_from': 'PDF_TEXT', 'leftmost_date': 'PDF_TEXT', 'ending_with': 'PDF_TEXT'}
+[2026-12-07 11:14:04] [ScraperWorker_0] [CERT] FINAL DATES: {'commencing_from': '08-08-2017', 'leftmost_date': '08-08-2017', 'ending_with': '31-12-2018', 'cert_date_source': 'commencing_from=PDF_TEXT; leftmost_date=PDF_TEXT; ending_with=PDF_TEXT', 'cert_extraction_status': 'SUCCESS'}
+[2026-12-07 11:14:04] [ScraperWorker_0] ✅ Project 3 on page 1 scraped successfully! (RERA ID: P99000004132)
+[2026-12-07 11:14:04] [ScraperWorker_0] 🚀 Opening new project 4 on page 1: P99000007481
+[2026-12-07 11:14:05] [ScraperWorker_0] 🔎 Captcha OCR attempt 1 -> '6HA99S'
+[2026-12-07 11:14:07] [ScraperWorker_0] ❌ Invalid captcha, retrying automatically...
+[2026-12-07 11:14:09] [ScraperWorker_0] 🔎 Captcha OCR attempt 2 -> 'IG4IL8'
+[2026-12-07 11:14:16] [ScraperWorker_0] ✅ Captcha accepted.
+[2026-12-07 11:14:37] [ScraperWorker_0] [CERT] 1809 Form F Extension Certificate parsed -> {'commencing_from': None, 'leftmost_date': '09-09-2021', 'ending_with': '30-11-2021'} | sources={'commencing_from': 'NOT_IN_FORM_F', 'leftmost_date': 'PDF_TEXT', 'ending_with': 'PDF_TEXT'}
+[2026-12-07 11:14:37] [ScraperWorker_0] [CERT] FINAL DATES: {'commencing_from': None, 'leftmost_date': '09-09-2021', 'ending_with': '30-11-2021', 'cert_date_source': 'commencing_from=NOT_IN_FORM_F; leftmost_date=PDF_TEXT; ending_with=PDF_TEXT', 'cert_extraction_status': 'SUCCESS'}
+[2026-12-07 11:14:38] [ScraperWorker_0] ✅ Project 4 on page 1 scraped successfully! (RERA ID: P99000007481)
+[2026-12-07 11:14:38] [ScraperWorker_0] 🚀 Opening new project 5 on page 1: P99000002353
+[2026-12-07 11:14:42] [ScraperWorker_0] 🔎 Captcha OCR attempt 1 -> 'JS3IJY'
+[2026-12-07 11:14:44] [ScraperWorker_0] ❌ Invalid captcha, retrying automatically...
+[2026-12-07 11:14:47] [ScraperWorker_0] 🔎 Captcha OCR attempt 2 -> 'JJEI31'
+[2026-12-07 11:14:49] [ScraperWorker_0] ❌ Invalid captcha, retrying automatically...
+[2026-12-07 11:14:51] [ScraperWorker_0] 🔎 Captcha OCR attempt 3 -> 'S1179C'
+[2026-12-07 11:14:54] [ScraperWorker_0] ❌ Invalid captcha, retrying automatically...
+[2026-12-07 11:14:55] [ScraperWorker_0] 🔄 Refreshing captcha (refresh round 1/1)...
+[2026-12-07 11:15:03] [ScraperWorker_0] 🔎 Captcha OCR attempt 1 -> '3LFI60'
+[2026-12-07 11:15:10] [ScraperWorker_0] ✅ Captcha accepted.
+[2026-12-07 11:15:31] [ScraperWorker_0] [CERT] 2018 Extracted PDF dates -> {'commencing_from': '31-07-2017', 'leftmost_date': '09-09-2021', 'ending_with': '30-06-2024'} | sources={'commencing_from': 'PDF_TEXT', 'leftmost_date': 'PDF_TEXT', 'ending_with': 'PDF_TEXT'}
+[2026-12-07 11:15:31] [ScraperWorker_0] [CERT] FINAL DATES: {'commencing_from': '31-07-2017', 'leftmost_date': '09-09-2021', 'ending_with': '30-06-2024', 'cert_date_source': 'commencing_from=PDF_TEXT; leftmost_date=PDF_TEXT; ending_with=PDF_TEXT', 'cert_extraction_status': 'SUCCESS'}
+[2026-12-07 11:15:32] [ScraperWorker_0] ✅ Project 5 on page 1 scraped successfully! (RERA ID: P99000002353)
+[2026-12-07 11:15:32] [ScraperWorker_0] 🚀 Opening new project 6 on page 1: P99000008958
+[2026-12-07 11:15:34] [ScraperWorker_0] 🔎 Captcha OCR attempt 1 -> 'M620N7'
+[2026-12-07 11:15:41] [ScraperWorker_0] ✅ Captcha accepted.
+[2026-12-07 11:15:56] [ScraperWorker_0] [CERT] 2069 Extracted PDF dates -> {'commencing_from': '19-08-2017', 'leftmost_date': '09-09-2021', 'ending_with': '30-06-2023'} | sources={'commencing_from': 'PDF_TEXT', 'leftmost_date': 'PDF_TEXT', 'ending_with': 'PDF_TEXT'}
+[2026-12-07 11:15:56] [ScraperWorker_0] [CERT] FINAL DATES: {'commencing_from': '19-08-2017', 'leftmost_date': '09-09-2021', 'ending_with': '30-06-2023', 'cert_date_source': 'commencing_from=PDF_TEXT; leftmost_date=PDF_TEXT; ending_with=PDF_TEXT', 'cert_extraction_status': 'SUCCESS'}
+[2026-12-07 11:15:56] [ScraperWorker_0] ✅ Project 6 on page 1 scraped successfully! (RERA ID: P99000008958)
+[2026-12-07 11:15:56] [ScraperWorker_0] 🚀 Opening new project 7 on page 1: P99000005498
+[2026-12-07 11:15:58] [ScraperWorker_0] 🔎 Captcha OCR attempt 1 -> 'S825AN'
+[2026-12-07 11:16:00] [ScraperWorker_0] ❌ Invalid captcha, retrying automatically...
+[2026-12-07 11:16:03] [ScraperWorker_0] 🔎 Captcha OCR attempt 2 -> 'CDIFEF'
+[2026-12-07 11:16:05] [ScraperWorker_0] ❌ Invalid captcha, retrying automatically...
+[2026-12-07 11:16:07] [ScraperWorker_0] 🔎 Captcha OCR attempt 3 -> '162263'
+[2026-12-07 11:16:15] [ScraperWorker_0] ✅ Captcha accepted.
+[2026-12-07 11:16:38] [ScraperWorker_0] [CERT] 2087 Extracted PDF dates -> {'commencing_from': '11-08-2017', 'leftmost_date': '11-08-2017', 'ending_with': '31-03-2018'} | sources={'commencing_from': 'PDF_TEXT', 'leftmost_date': 'PDF_TEXT', 'ending_with': 'PDF_TEXT'}
+[2026-12-07 11:16:38] [ScraperWorker_0] [CERT] FINAL DATES: {'commencing_from': '11-08-2017', 'leftmost_date': '11-08-2017', 'ending_with': '31-03-2018', 'cert_date_source': 'commencing_from=PDF_TEXT; leftmost_date=PDF_TEXT; ending_with=PDF_TEXT', 'cert_extraction_status': 'SUCCESS'}
+[2026-12-07 11:16:38] [ScraperWorker_0] ✅ Project 7 on page 1 scraped successfully! (RERA ID: P99000005498)
+[2026-12-07 11:16:38] [ScraperWorker_0] 🚀 Opening new project 8 on page 1: P99000002118
+[2026-12-07 11:16:39] [ScraperWorker_0] 🔎 Captcha OCR attempt 1 -> '2BK7LH'
+[2026-12-07 11:16:47] [ScraperWorker_0] ✅ Captcha accepted.
+[2026-12-07 11:17:04] [ScraperWorker_0] [CERT] 2244 Extracted PDF dates -> {'commencing_from': '31-07-2017', 'leftmost_date': '31-07-2017', 'ending_with': '31-12-2019'} | sources={'commencing_from': 'PDF_TEXT', 'leftmost_date': 'PDF_TEXT', 'ending_with': 'PDF_TEXT'}
+[2026-12-07 11:17:05] [ScraperWorker_0] [CERT] FINAL DATES: {'commencing_from': '31-07-2017', 'leftmost_date': '31-07-2017', 'ending_with': '31-12-2019', 'cert_date_source': 'commencing_from=PDF_TEXT; leftmost_date=PDF_TEXT; ending_with=PDF_TEXT', 'cert_extraction_status': 'SUCCESS'}
+[2026-12-07 11:17:05] [ScraperWorker_0] ✅ Project 8 on page 1 scraped successfully! (RERA ID: P99000002118)
+[2026-12-07 11:17:05] [ScraperWorker_0] 🚀 Opening new project 9 on page 1: P99000001663
+[2026-12-07 11:17:07] [ScraperWorker_0] 🔎 Captcha OCR attempt 1 -> 'B612M0'
+[2026-12-07 11:17:09] [ScraperWorker_0] ❌ Invalid captcha, retrying automatically...
+[2026-12-07 11:17:15] [ScraperWorker_0] 🔎 Captcha OCR attempt 2 -> 'K32BAF'
+[2026-12-07 11:17:26] [ScraperWorker_0] ✅ Captcha accepted.
+[2026-12-07 11:17:46] [ScraperWorker_0] [CERT] 2378 Extracted PDF dates -> {'commencing_from': '29-07-2017', 'leftmost_date': '29-07-2017', 'ending_with': '31-12-2019'} | sources={'commencing_from': 'PDF_TEXT', 'leftmost_date': 'PDF_TEXT', 'ending_with': 'PDF_TEXT'}
+[2026-12-07 11:17:46] [ScraperWorker_0] [CERT] FINAL DATES: {'commencing_from': '29-07-2017', 'leftmost_date': '29-07-2017', 'ending_with': '31-12-2019', 'cert_date_source': 'commencing_from=PDF_TEXT; leftmost_date=PDF_TEXT; ending_with=PDF_TEXT', 'cert_extraction_status': 'SUCCESS'}
+[2026-12-07 11:17:46] [ScraperWorker_0] ✅ Project 9 on page 1 scraped successfully! (RERA ID: P99000001663)
+[2026-12-07 11:17:46] [ScraperWorker_0] 🚀 Opening new project 10 on page 1: P99000007365
+[2026-12-07 11:17:49] [ScraperWorker_0] 🔎 Captcha OCR attempt 1 -> 'CJHG93'
+[2026-12-07 11:17:57] [ScraperWorker_0] ✅ Captcha accepted.
+[2026-12-07 11:18:15] [ScraperWorker_0] [CERT] 2399 Form F Extension Certificate parsed -> {'commencing_from': None, 'leftmost_date': '09-09-2021', 'ending_with': '30-12-2021'} | sources={'commencing_from': 'NOT_IN_FORM_F', 'leftmost_date': 'PDF_TEXT', 'ending_with': 'PDF_TEXT'}
+[2026-12-07 11:18:15] [ScraperWorker_0] [CERT] FINAL DATES: {'commencing_from': None, 'leftmost_date': '09-09-2021', 'ending_with': '30-12-2021', 'cert_date_source': 'commencing_from=NOT_IN_FORM_F; leftmost_date=PDF_TEXT; ending_with=PDF_TEXT', 'cert_extraction_status': 'SUCCESS'}
+[2026-12-07 11:18:15] [ScraperWorker_0] ✅ Project 10 on page 1 scraped successfully! (RERA ID: P99000007365)
+[2026-12-07 11:18:22] [MainThread] ✅ Extracted 10 project entries from page 1. Page 1 completed successfully.
+[2026-12-07 11:18:22] [MainThread] 🏁 Reached requested end page 1. Page range completed successfully.
+[2026-12-07 11:18:22] [MainThread] 🧹 Cleaning up master browser session...
+[2026-12-07 11:18:29] [MainThread] Loading D:\Rera Web App\maharera_backend\Maharera_backend\backend\storage\csv\processed\Palghar\Palghar_Pages_1_to_1.csv for Excel export and character validation...
+[2026-12-07 11:18:30] [MainThread] ✅ Excel export verified and written successfully to D:\Rera Web App\maharera_backend\Maharera_backend\backend\storage\excel\processed\Palghar\Palghar_Pages_1_to_1.xlsx (10 rows, 56 columns).
+[2026-12-07 11:18:30] [MainThread] ============================================================
+[2026-12-07 11:18:30] [MainThread]   RERA INSIGHT - SCRAPING JOB EXECUTION SUMMARY
+[2026-12-07 11:18:30] [MainThread] ============================================================
+[2026-12-07 11:18:30] [MainThread]   Total Projects Discovered:       10
+[2026-12-07 11:18:30] [MainThread]   New Projects Found:              10
+[2026-12-07 11:18:30] [MainThread]   Existing Projects Checked:       0
+[2026-12-07 11:18:30] [MainThread]   Unchanged Projects Skipped:      0
+[2026-12-07 11:18:30] [MainThread]   Updated Projects Re-scraped:     0
+[2026-12-07 11:18:30] [MainThread]   Successfully Scraped Projects:   10
+[2026-12-07 11:18:30] [MainThread]   Failed Projects:                 0
+[2026-12-07 11:18:30] [MainThread]   Total Projects Saved or Updated: 10
+[2026-12-07 11:18:30] [MainThread] ============================================================
+[2026-12-07 11:18:34] [MainThread] Loading D:\Rera Web App\maharera_backend\Maharera_backend\backend\storage\csv\processed\Palghar\Palghar_Pages_1_to_1.csv for Excel export and character validation...
+[2026-12-07 11:18:35] [MainThread] ✅ Excel export verified and written successfully to D:\Rera Web App\maharera_backend\Maharera_backend\backend\storage\excel\processed\Palghar\Palghar_Pages_1_to_1.xlsx (10 rows, 56 columns).
+[2026-12-07 11:18:35] [MainThread] Granular checkpoint loaded (10 scraped projects, 1 completed pages, job_start_page=1).

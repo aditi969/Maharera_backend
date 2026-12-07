@@ -14,7 +14,7 @@ class StartJobRequest(BaseModel):
     end_page: Optional[int] = Field(default=2, ge=1)
     scrape_all_pages: bool = False                     # Scrape entire website / all available pages
     headless: bool = True
-    max_workers: int = Field(default=1, ge=1, le=2)
+    max_workers: int = Field(default=1, ge=1, le=4)
 
     # MahaRERA Search Filters
     project_type_category: str = "Registered Projects"  # "Registered Projects" | "Revoked Projects"
@@ -72,6 +72,7 @@ class ScrapeJobResponse(BaseModel):
     filters_json: Optional[Dict[str, Any]] = None
     summary_json: Optional[Dict[str, Any]] = None
     error_message: Optional[str] = None
+    latest_warning_or_error: Optional[str] = None
     started_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
     created_at: datetime
@@ -119,7 +120,7 @@ class ScrapedProjectItem(BaseModel):
     website_last_modified: Optional[str] = None
     stored_last_modified: Optional[str] = None
     action: Optional[str] = None
-    decision_status: Optional[str] = None  # NEW, UPDATED, UNCHANGED_SKIPPED, FAILED
+    decision_status: Optional[str] = None  # SCRAPED_OK, UPDATED_RESCRAPED, UNCHANGED_SKIPPED, FAILED
     total_buildings: Optional[int] = 0
     bank_name: Optional[str] = None
     raw_data: Optional[Dict[str, Any]] = None

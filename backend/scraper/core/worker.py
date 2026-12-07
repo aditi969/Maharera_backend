@@ -180,7 +180,12 @@ class ScraperWorker:
                         project_name=proj_name_val,
                     )
 
-                self.checkpoint_manager.record_scrape_success(rera_id, is_update=is_update)
+                is_new_success = self.checkpoint_manager.record_scrape_success(
+                    rera_id,
+                    is_update=is_update,
+                    project_url=project_url,
+                    status_rera_id=target_rera_id or f"UNKNOWN-P{page_number}-I{idx}",
+                )
                 self.checkpoint_manager.mark_project_completed(checkpoint_data, project_url, rera_id=rera_id)
 
                 status_label = "updated" if is_update else "scraped"
@@ -201,9 +206,10 @@ class ScraperWorker:
                     "project_name": df["Project Name"].iloc[0] if "Project Name" in df.columns else (target_name or ""),
                     "is_update": is_update,
                     "website_last_modified": last_modified,
+                    "projects_extracted": self.checkpoint_manager.get_summary_stats()["successfully_scraped"],
                 })
 
-                return True, saved_df
+                return True, saved_df if is_new_success else None
 
             except Exception as e:
                 err_msg = str(e)
@@ -557,6 +563,14 @@ class ScraperWorker:
 
                 page_display_total = effective_end_page or (detected_total_pages if detected_total_pages else "?")
                 self.logger.info(f"➡️ Starting scraping from page {page} (scope: page {page}/{page_display_total})...")
+                self.checkpoint_manager.update_page_telemetry(
+                    current_page=page,
+                    total_pages_target=(
+                        max(1, effective_end_page - start_page + 1)
+                        if effective_end_page and effective_end_page >= start_page
+                        else None
+                    ),
+                )
                 self._notify_progress("page_started", {"page": page, "total_pages": effective_end_page or detected_total_pages})
 
                 tasks = self.fetch_page_project_tasks(master_driver, page, checkpoint_data)
@@ -574,11 +588,21 @@ class ScraperWorker:
                         elif effective_end_page and effective_end_page > tot_pg:
                             self.logger.info(f"ℹ️ Requested end page {effective_end_page} exceeds available pages ({tot_pg}). Adjusting end page to {tot_pg}.")
                             effective_end_page = tot_pg
+                        self.checkpoint_manager.update_page_telemetry(
+                            detected_total_pages=tot_pg,
+                            total_pages_target=(
+                                max(1, (effective_end_page or tot_pg) - start_page + 1)
+                                if (effective_end_page or tot_pg) >= start_page
+                                else 1
+                            ),
+                        )
 
                 if not tasks:
                     if getattr(self, "page_all_skipped", False):
                         self.logger.info(f"✅ Page {page} complete: all projects are already up-to-date in database.")
                         self.checkpoint_manager.mark_page_completed(checkpoint_data, page)
+                        self.checkpoint_manager.update_page_telemetry(successful_page=page)
+                        self._notify_progress("page_completed", {"page": page})
                         consecutive_page_failures = 0
                         self.page_all_skipped = False
                         if effective_end_page and page >= effective_end_page:
@@ -592,7 +616,13 @@ class ScraperWorker:
                         break
 
                     consecutive_page_failures += 1
-                    self.checkpoint_manager.log_failed_page(page, "Failed to load/parse search results page")
+                    fail_msg = f"Failed to load/parse search results page {page}"
+                    self.checkpoint_manager.log_failed_page(page, fail_msg)
+                    self.checkpoint_manager.update_page_telemetry(
+                        failed_page=page,
+                        latest_warning_or_error=fail_msg,
+                    )
+                    self._notify_progress("page_failed", {"page": page, "reason": fail_msg})
 
                     if consecutive_page_failures >= self.config.restart_driver_on_consecutive_failures:
                         self.logger.warning(f"🔄 {consecutive_page_failures} consecutive page failures. Restarting master driver...")
@@ -629,6 +659,7 @@ class ScraperWorker:
                 if not active_tasks:
                     self.logger.info(f"✅ All projects on page {page} already processed.")
                     self.checkpoint_manager.mark_page_completed(checkpoint_data, page)
+                    self.checkpoint_manager.update_page_telemetry(successful_page=page)
                     self._notify_progress("page_completed", {"page": page})
                     if effective_end_page and page >= effective_end_page:
                         self.logger.info(f"🏁 Reached requested end page {effective_end_page}. Scraping finished.")
@@ -686,10 +717,17 @@ class ScraperWorker:
 
                 if not still_missing:
                     self.checkpoint_manager.mark_page_completed(checkpoint_data, page)
+                    self.checkpoint_manager.update_page_telemetry(successful_page=page)
                     self.logger.info(f"✅ Extracted {len(tasks)} project entries from page {page}. Page {page} completed successfully.")
                     self._notify_progress("page_completed", {"page": page})
                 else:
-                    self.logger.warning(f"Page {page} has {len(still_missing)} project(s) still unscraped.")
+                    warn_msg = f"Page {page} has {len(still_missing)} project(s) still unscraped."
+                    self.logger.warning(warn_msg)
+                    self.checkpoint_manager.update_page_telemetry(
+                        failed_page=page,
+                        latest_warning_or_error=warn_msg,
+                    )
+                    self._notify_progress("page_failed", {"page": page, "reason": warn_msg})
                     if not self.config.skip_failed_projects:
                         self.logger.info("Stopping run as skip_failed_projects is False.")
                         break
@@ -705,6 +743,7 @@ class ScraperWorker:
         except Exception as exc:
             self.logger.error(f"Unexpected error in run loop: {exc}")
             self.logger.error(traceback.format_exc())
+            self.checkpoint_manager.update_page_telemetry(run_error=str(exc))
         finally:
             self.logger.info("🧹 Cleaning up master browser session...")
             try:

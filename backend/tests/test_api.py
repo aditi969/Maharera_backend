@@ -129,9 +129,16 @@ def test_scraper_detached_instance_fix_and_dto(db_session):
     assert job_dto["district_name"] == "Raigarh"
     assert "projects_extracted" in job_dto
     assert "current_page" in job_dto
+    assert job_dto["started_at"] is None
 
     # Cancel the started job cleanly
     service.cancel_job(job_dto["job_id"])
+    db_session.expire_all()
+    cancelled_job = db_session.query(ScrapeJob).filter(
+        ScrapeJob.job_id == job_dto["job_id"]
+    ).one()
+    assert cancelled_job.status == "CANCELLED"
+    assert cancelled_job.completed_at is not None
 
 
 def test_scraper_schema_page_validation():
@@ -143,6 +150,12 @@ def test_scraper_schema_page_validation():
             start_page=5,
             end_page=2,
         )
+
+
+def test_scraper_worker_count_limit():
+    assert StartJobRequest(max_workers=4).max_workers == 4
+    with pytest.raises(ValidationError):
+        StartJobRequest(max_workers=5)
 
 
 def test_certificate_extractor_optimization():
@@ -317,4 +330,16 @@ def test_optional_page_range_validation():
     assert req_all.scrape_all_pages is True
     assert req_all.start_page == 1
     assert req_all.end_page is None
+
+
+def test_website_health_classifies_blocks_separately_from_server_errors():
+    from app.services.website_health_service import classify_http_response
+
+    assert classify_http_response(401, "")[0] == "BLOCKED"
+    assert classify_http_response(403, "")[0] == "BLOCKED"
+    assert classify_http_response(429, "")[0] == "BLOCKED"
+    assert classify_http_response(200, "Please solve this CAPTCHA")[0] == "BLOCKED"
+    assert classify_http_response(503, "Service Unavailable")[0] == "NOT_WORKING"
+    assert classify_http_response(200, "<select id='edit-project-district'></select>")[0] == "WORKING"
+    assert classify_http_response(200, "MahaRERA has loaded")[0] == "NOT_WORKING"
 

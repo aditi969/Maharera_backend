@@ -9,6 +9,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Set
 
+from app.core.timezone_utils import now_ist
 from app.database.session import SessionLocal
 from app.models.models import ScrapeJob, ScrapeLog
 from app.processing.pipeline import IngestionPipeline
@@ -32,6 +33,7 @@ class ScraperService:
     def __init__(self) -> None:
         self.active_processes: Dict[str, subprocess.Popen] = {}
         self.ws_subscribers: Dict[str, Set[Callable[[Dict[str, Any]], None]]] = {}
+        self.cancel_requested: Set[str] = set()
 
     @classmethod
     def get_instance(cls) -> "ScraperService":
@@ -111,7 +113,8 @@ class ScraperService:
                 "max_workers": req.max_workers,
                 "status": "STARTING",
                 "filters_json": filters_payload,
-                "started_at": datetime.now(),
+                "started_at": None,
+                "completed_at": None,
             })
             filter_desc = f"query='{req.search_query}' " if req.search_query else ""
             if req.pincode:
@@ -217,7 +220,7 @@ class ScraperService:
             err_db = SessionLocal()
             try:
                 err_repo = ScraperRepository(err_db)
-                err_repo.update_job_status(job_id, "FAILED", error_message=str(spawn_err))
+                err_repo.update_job_status(job_id, "FAILED", error_message=str(spawn_err), completed_at=now_ist())
                 err_repo.add_log(job_id, "ERROR", f"Failed to spawn scraper process: {spawn_err}")
                 err_db.commit()
             finally:
@@ -249,10 +252,12 @@ class ScraperService:
                             try:
                                 json_part = line_str.split("__PROJECT_SCRAPED__:", 1)[1]
                                 proj_obj = json.loads(json_part)
+                                projects_extracted = proj_obj.pop("projects_extracted", None)
                                 self.broadcast(job_id, {
                                     "type": "project_scraped",
                                     "project": proj_obj,
-                                    "timestamp": datetime.now().isoformat()
+                                    "projects_extracted": projects_extracted,
+                                    "timestamp": now_ist().isoformat()
                                 })
                             except Exception:
                                 pass
@@ -266,7 +271,7 @@ class ScraperService:
                                 self.broadcast(job_id, {
                                     "type": "job_stats",
                                     "summary": stats_obj,
-                                    "timestamp": datetime.now().isoformat()
+                                    "timestamp": now_ist().isoformat()
                                 })
                             except Exception:
                                 pass
@@ -286,7 +291,7 @@ class ScraperService:
                             "type": "log",
                             "level": level,
                             "message": line_str,
-                            "timestamp": datetime.now().isoformat()
+                            "timestamp": now_ist().isoformat()
                         })
 
                         # Always persist process output logs into DB so user can see them in UI
@@ -311,9 +316,25 @@ class ScraperService:
                 repo = ScraperRepository(db)
                 job = repo.get_job(job_id)
                 if job:
-                    if proc.returncode != 0 and job.status in ("STARTING", "RUNNING"):
-                        repo.update_job_status(job_id, "FAILED", error_message=f"Process exited prematurely with code {proc.returncode}")
-                        repo.add_log(job_id, "ERROR", f"Worker process exited prematurely (exit code {proc.returncode})")
+                    if job.status in ("STARTING", "RUNNING"):
+                        with self._lock:
+                            cancellation_requested = job_id in self.cancel_requested
+                            self.cancel_requested.discard(job_id)
+                        final_status = "CANCELLED" if cancellation_requested else "FAILED"
+                        error_message = None if cancellation_requested else (
+                            "Worker exited without recording a final status "
+                            f"(exit code {proc.returncode})."
+                        )
+                        repo.update_job_status(
+                            job_id,
+                            final_status,
+                            error_message=error_message,
+                            completed_at=now_ist(),
+                        )
+                        if cancellation_requested:
+                            repo.add_log(job_id, "WARNING", "Scraper process stopped after cancellation.")
+                        else:
+                            repo.add_log(job_id, "ERROR", error_message)
                         db.commit()
                         job = repo.get_job(job_id)
 
@@ -322,8 +343,13 @@ class ScraperService:
                         "status": job.status,
                         "projects_extracted": job.projects_extracted,
                         "projects_failed": job.projects_failed,
+                        "started_at": job.started_at.isoformat() if job.started_at else None,
+                        "completed_at": job.completed_at.isoformat() if job.completed_at else None,
+                        "error_message": job.error_message,
                         "summary": job.summary_json,
                     })
+                with self._lock:
+                    self.cancel_requested.discard(job_id)
             finally:
                 db.close()
 
@@ -331,21 +357,45 @@ class ScraperService:
         with self._lock:
             proc = self.active_processes.get(job_id)
 
-        if proc and proc.poll() is None:
-            try:
-                proc.terminate()
-            except Exception:
-                pass
+        if not proc or proc.poll() is not None:
+            return False
+
+        with self._lock:
+            self.cancel_requested.add(job_id)
 
         db = SessionLocal()
         try:
             repo = ScraperRepository(db)
-            repo.update_job_status(job_id, "CANCELLED", completed_at=datetime.now())
             repo.add_log(job_id, "WARNING", "Job cancellation requested by user.")
+            db.commit()
         finally:
             db.close()
 
-        self.broadcast(job_id, {"type": "status", "status": "CANCELLED", "message": "Job cancelled"})
+        try:
+            proc.terminate()
+        except OSError:
+            with self._lock:
+                self.cancel_requested.discard(job_id)
+            raise
+
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.broadcast(job_id, {"type": "status", "status": "CANCELLING", "message": "Cancellation requested"})
+            return True
+
+        db = SessionLocal()
+        try:
+            repo = ScraperRepository(db)
+            repo.update_job_status(job_id, "CANCELLED", completed_at=now_ist())
+            repo.add_log(job_id, "WARNING", "Scraper process stopped after cancellation.")
+            db.commit()
+        finally:
+            db.close()
+        with self._lock:
+            self.cancel_requested.discard(job_id)
+
+        self.broadcast(job_id, {"type": "status", "status": "CANCELLED", "message": "Scraper process stopped"})
         return True
 
     def retry_job(self, job_id: str) -> Dict[str, Any]:

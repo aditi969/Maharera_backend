@@ -30,6 +30,7 @@ class CheckpointManager:
         self._csv_ids_cache_lock = threading.Lock()
         self._existing_projects_index: Dict[str, Dict[str, Any]] = {}
         self._project_statuses: List[Dict[str, Any]] = []
+        self._successful_project_ids: Set[str] = set()
         self._stats = {
             "total_discovered": 0,
             "new_projects_found": 0,
@@ -39,6 +40,19 @@ class CheckpointManager:
             "successfully_scraped": 0,
             "failed_projects": 0,
             "total_saved_or_updated": 0,
+        }
+        self._page_telemetry: Dict[str, Any] = {
+            "current_page": config.start_page,
+            "detected_total_pages": None,
+            "total_pages_target": (
+                max(1, config.end_page - config.start_page + 1)
+                if (not config.scrape_all_pages and config.end_page and config.end_page >= config.start_page)
+                else None
+            ),
+            "successful_pages": [],
+            "failed_pages": [],
+            "latest_warning_or_error": None,
+            "run_error": None,
         }
 
     def load_existing_project_index(
@@ -262,20 +276,8 @@ class CheckpointManager:
         details: Optional[str] = None,
     ):
         """Record status of an individual project for live telemetry and final summary."""
+        status_key = str(rera_id or "").strip().upper()
         with self.checkpoint_lock:
-            # Update counters
-            self._stats["total_discovered"] += 1
-            if status == "NEW":
-                self._stats["new_projects_found"] += 1
-            elif status == "UNCHANGED_SKIPPED":
-                self._stats["existing_checked"] += 1
-                self._stats["unchanged_skipped"] += 1
-            elif status == "UPDATED_RESCRAPED":
-                self._stats["existing_checked"] += 1
-                self._stats["updated_rescraped"] += 1
-            elif status == "FAILED":
-                self._stats["failed_projects"] += 1
-
             record = {
                 "rera_id": rera_id,
                 "project_name": project_name or "",
@@ -286,19 +288,126 @@ class CheckpointManager:
                 "details": details or "",
                 "timestamp": str(datetime.now().strftime("%H:%M:%S")),
             }
-            # Avoid duplicate logs for same RERA ID
-            self._project_statuses = [p for p in self._project_statuses if p["rera_id"] != rera_id]
-            self._project_statuses.append(record)
+            existing = next(
+                (p for p in self._project_statuses if str(p.get("rera_id") or "").strip().upper() == status_key),
+                None,
+            )
+            if existing is None:
+                self._stats["total_discovered"] += 1
+                if status == "NEW":
+                    self._stats["new_projects_found"] += 1
+                elif status == "UNCHANGED_SKIPPED":
+                    self._stats["existing_checked"] += 1
+                    self._stats["unchanged_skipped"] += 1
+                elif status == "UPDATED_RESCRAPED":
+                    self._stats["existing_checked"] += 1
+                    self._stats["updated_rescraped"] += 1
+                if status == "FAILED":
+                    self._stats["failed_projects"] += 1
+                self._project_statuses.append(record)
+                return
 
-    def record_scrape_success(self, rera_id: str, is_update: bool = False):
+            previous_status = existing.get("status")
+            if previous_status in ("SCRAPED_OK", "UPDATED_SCRAPED_OK") and status in (
+                "NEW",
+                "UPDATED_RESCRAPED",
+                "UNCHANGED_SKIPPED",
+                "FAILED",
+            ):
+                return
+            if status == "FAILED" and previous_status != "FAILED":
+                self._stats["failed_projects"] += 1
+            elif status in ("SCRAPED_OK", "UPDATED_SCRAPED_OK") and previous_status == "FAILED":
+                self._stats["failed_projects"] = max(0, self._stats["failed_projects"] - 1)
+            existing.update(record)
+
+    def record_scrape_success(
+        self,
+        rera_id: Optional[str],
+        is_update: bool = False,
+        project_url: Optional[str] = None,
+        status_rera_id: Optional[str] = None,
+    ) -> bool:
+        clean_rera_id = str(rera_id or "").strip().upper()
+        status_ids = {
+            candidate
+            for candidate in (
+                clean_rera_id,
+                str(status_rera_id or "").strip().upper(),
+            )
+            if candidate
+        }
+        clean_url = str(project_url or "").strip()
+        success_key = f"RERA:{clean_rera_id}" if clean_rera_id else f"URL:{clean_url.casefold()}"
+        if success_key == "URL:":
+            return False
+
         with self.checkpoint_lock:
-            self._stats["successfully_scraped"] += 1
-            self._stats["total_saved_or_updated"] += 1
-            self.add_scraped_id_to_cache(rera_id)
+            is_new_success = success_key not in self._successful_project_ids
+            if is_new_success:
+                self._successful_project_ids.add(success_key)
+                self._stats["successfully_scraped"] += 1
+                self._stats["total_saved_or_updated"] += 1
+                if clean_rera_id:
+                    self.add_scraped_id_to_cache(clean_rera_id)
+
+            successful_status = "UPDATED_SCRAPED_OK" if is_update else "SCRAPED_OK"
+            for record in self._project_statuses:
+                if str(record.get("rera_id") or "").strip().upper() in status_ids:
+                    previous_status = record.get("status")
+                    if previous_status == "FAILED":
+                        self._stats["failed_projects"] = max(0, self._stats["failed_projects"] - 1)
+                    if previous_status == "FAILED" or is_new_success or is_update:
+                        record.update({
+                            "rera_id": clean_rera_id or record.get("rera_id"),
+                            "status": successful_status,
+                            "action": "Re-scraped" if is_update else "Scraped",
+                            "details": "Project extracted successfully",
+                            "timestamp": str(datetime.now().strftime("%H:%M:%S")),
+                        })
+                    break
+
+        if clean_url:
+            self.clear_failed_project(clean_url)
+        return is_new_success
 
     def get_project_statuses(self) -> List[Dict[str, Any]]:
         with self.checkpoint_lock:
             return list(self._project_statuses)
+
+    def update_page_telemetry(
+        self,
+        *,
+        current_page: Optional[int] = None,
+        detected_total_pages: Optional[int] = None,
+        total_pages_target: Optional[int] = None,
+        successful_page: Optional[int] = None,
+        failed_page: Optional[int] = None,
+        latest_warning_or_error: Optional[str] = None,
+        run_error: Optional[str] = None,
+    ) -> None:
+        with self.checkpoint_lock:
+            if current_page is not None:
+                self._page_telemetry["current_page"] = current_page
+            if detected_total_pages is not None:
+                self._page_telemetry["detected_total_pages"] = detected_total_pages
+            if total_pages_target is not None:
+                self._page_telemetry["total_pages_target"] = total_pages_target
+            if successful_page is not None:
+                if successful_page not in self._page_telemetry["successful_pages"]:
+                    self._page_telemetry["successful_pages"].append(successful_page)
+                    self._page_telemetry["successful_pages"].sort()
+                if successful_page in self._page_telemetry["failed_pages"]:
+                    self._page_telemetry["failed_pages"].remove(successful_page)
+            if failed_page is not None:
+                if failed_page not in self._page_telemetry["failed_pages"] and failed_page not in self._page_telemetry["successful_pages"]:
+                    self._page_telemetry["failed_pages"].append(failed_page)
+                    self._page_telemetry["failed_pages"].sort()
+            if latest_warning_or_error:
+                self._page_telemetry["latest_warning_or_error"] = str(latest_warning_or_error)[:500]
+            if run_error:
+                self._page_telemetry["run_error"] = str(run_error)[:500]
+                self._page_telemetry["latest_warning_or_error"] = str(run_error)[:500]
 
     def get_summary_stats(self) -> Dict[str, Any]:
         with self.checkpoint_lock:
@@ -312,6 +421,9 @@ class CheckpointManager:
             suc = self._stats.get("successfully_scraped", 0)
             new_f = self._stats.get("new_projects_found", 0)
             upd = self._stats.get("updated_rescraped", 0)
+            succ_pages = list(self._page_telemetry["successful_pages"])
+            fail_pages = list(self._page_telemetry["failed_pages"])
+            pages_processed = len(set(succ_pages) | set(fail_pages))
             
             return {
                 **self._stats,
@@ -321,7 +433,17 @@ class CheckpointManager:
                 "updated_rescraped": upd,
                 "successful_scraped": suc,
                 "successfully_scraped": suc,
-                "total_saved_or_updated": new_f + upd,
+                "total_saved_or_updated": suc,
+                "current_page": self._page_telemetry["current_page"],
+                "detected_total_pages": self._page_telemetry["detected_total_pages"],
+                "total_pages_target": self._page_telemetry["total_pages_target"],
+                "successful_pages": succ_pages,
+                "successful_pages_count": len(succ_pages),
+                "failed_pages": fail_pages,
+                "failed_pages_count": len(fail_pages),
+                "pages_processed": pages_processed,
+                "latest_warning_or_error": self._page_telemetry["latest_warning_or_error"],
+                "run_error": self._page_telemetry["run_error"],
                 "project_records": statuses,
                 "project_details": details_map,
             }
@@ -462,8 +584,30 @@ class CheckpointManager:
         row = pd.DataFrame([{"page": page, "project_index": project_index,
                               "project_url": project_url, "reason": reason, "time": str(datetime.now())}])
         with self.csv_lock:
+            if os.path.exists(self.config.failed_projects_csv):
+                try:
+                    existing = pd.read_csv(self.config.failed_projects_csv)
+                    if "project_url" in existing.columns and project_url in existing["project_url"].astype(str).values:
+                        return
+                except Exception as read_err:
+                    self.logger.warning(f"Reading failed-project log before append: {read_err}")
             row.to_csv(self.config.failed_projects_csv, index=False, mode="a",
                        header=not os.path.exists(self.config.failed_projects_csv))
+
+    def clear_failed_project(self, project_url: str) -> None:
+        clean_url = str(project_url or "").strip()
+        if not clean_url or not os.path.exists(self.config.failed_projects_csv):
+            return
+        try:
+            with self.csv_lock:
+                failed_df = pd.read_csv(self.config.failed_projects_csv)
+                if "project_url" not in failed_df.columns:
+                    return
+                unresolved = failed_df[failed_df["project_url"].astype(str).str.strip() != clean_url]
+                if len(unresolved) != len(failed_df):
+                    unresolved.to_csv(self.config.failed_projects_csv, index=False)
+        except Exception as clear_err:
+            self.logger.warning(f"Could not clear resolved project failure: {clear_err}")
 
     def get_failed_pages(
         self,

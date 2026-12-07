@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
+from app.core.timezone_utils import now_ist
 from app.models.models import ScrapeJob, ScrapeLog
 
 
@@ -39,7 +40,7 @@ class ScraperRepository:
         for k, v in kwargs.items():
             if hasattr(job, k):
                 setattr(job, k, v)
-        job.updated_at = datetime.now()
+        job.updated_at = now_ist()
         self.session.commit()
         self.session.refresh(job)
         return job
@@ -56,6 +57,25 @@ class ScraperRepository:
         self.session.commit()
         self.session.refresh(log)
         return log
+
+    def get_latest_warnings_map(self, job_ids: List[str]) -> Dict[str, str]:
+        """Return the latest WARNING or ERROR log message per job_id."""
+        if not job_ids:
+            return {}
+        logs = (
+            self.session.query(ScrapeLog.job_id, ScrapeLog.message)
+            .filter(
+                ScrapeLog.job_id.in_(job_ids),
+                ScrapeLog.level.in_(["ERROR", "WARNING"]),
+            )
+            .order_by(ScrapeLog.id.desc())
+            .all()
+        )
+        out: Dict[str, str] = {}
+        for jid, msg in logs:
+            if jid not in out and msg:
+                out[jid] = str(msg).strip()[:300]
+        return out
 
     def get_logs(self, job_id: str, limit: int = 200) -> List[ScrapeLog]:
         return (

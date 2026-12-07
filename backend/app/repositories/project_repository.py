@@ -70,10 +70,10 @@ class ProjectRepository:
         status: Optional[str] = None,
         project_type: Optional[str] = None,
     ) -> List[Project]:
-        """Return all projects with valid coordinates for map visualization."""
+        """Return projects with a district value for district-level map visualization."""
         q = self.session.query(Project).filter(
-            Project.latitude.isnot(None),
-            Project.longitude.isnot(None),
+            Project.district.isnot(None),
+            func.trim(Project.district) != "",
         )
         if district:
             q = q.filter(Project.district.ilike(f"%{district.strip()}%"))
