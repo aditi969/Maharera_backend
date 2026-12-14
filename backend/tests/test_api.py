@@ -407,3 +407,335 @@ def test_website_health_classifies_blocks_separately_from_server_errors():
     assert classify_http_response(200, "<select id='edit-project-district'></select>")[0] == "WORKING"
     assert classify_http_response(200, "MahaRERA has loaded")[0] == "NOT_WORKING"
 
+
+def test_processed_projects_route_not_captured_by_rera_id(db_session):
+    """Ensure /api/projects/processed and /api/projects/raw resolve cleanly to 56-col projects_raw."""
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.services.export_service import RAW_56_COLUMNS
+
+    client = TestClient(app)
+    for path in ("/api/projects/processed?district=Mumbai+City&page=1&page_size=5", "/api/projects/raw?page=1&page_size=5"):
+        res = client.get(path)
+        assert res.status_code == 200
+        body = res.json()
+        assert body["columns"] == list(RAW_56_COLUMNS)
+        assert len(body["columns"]) == 56
+        assert "data" in body and "total" in body and "total_pages" in body
+        if body["data"]:
+            assert tuple(body["data"][0].keys()) == RAW_56_COLUMNS
+
+
+def test_raw_56_column_export_validation_and_serialization():
+    """Ensure strict 56-column CSV/XLSX generation preserves raw JSON, special chars, and rejects analytics summaries."""
+    import csv
+    import io
+    import json
+    from openpyxl import load_workbook
+    from app.models.models import ProjectRaw
+    from app.services.export_service import (
+        RAW_56_COLUMNS,
+        projects_raw_to_csv_bytes,
+        projects_raw_to_excel_bytes,
+    )
+
+    # 1. Empty dataset preserves exact 56 headers in both CSV and XLSX
+    empty_csv, empty_csv_cnt = projects_raw_to_csv_bytes([])
+    assert empty_csv_cnt == 0
+    parsed_empty_csv = list(csv.reader(io.StringIO(empty_csv.decode("utf-8-sig"))))
+    assert tuple(parsed_empty_csv[0]) == RAW_56_COLUMNS
+    assert len(parsed_empty_csv) == 1
+
+    empty_xlsx, empty_xlsx_cnt = projects_raw_to_excel_bytes([])
+    assert empty_xlsx_cnt == 0
+    wb_empty = load_workbook(io.BytesIO(empty_xlsx), read_only=True)
+    assert wb_empty.sheetnames == ["RERA_Projects"]
+    assert tuple(next(wb_empty["RERA_Projects"].iter_rows(values_only=True))) == RAW_56_COLUMNS
+    wb_empty.close()
+
+    # 2. Sample with special characters, commas, quotes, multiline text, and >32k bhk_details
+    large_bhk = json.dumps({"Wing A": {"Unit Name": [f"U-{i}" for i in range(4500)]}}, separators=(",", ":"))
+    assert len(large_bhk) > 32000
+
+    sample = ProjectRaw(
+        registration_number="P51900099999",
+        date_of_registration="05-07-2017",
+        rera_id="P51900099999",
+        project_location="Maharashtra",
+        project_type="Residential / Group Housing",
+        project_name='Project "Alpha", Phase 1\nWing A & B',
+        district="Mumbai City",
+        project_district="Mumbai City",
+        promoter_details="{'Promoter Type': 'Company', 'Name of Company': 'Test, \"Quoted\" Builders'}",
+        bhk_details=large_bhk[:32000],
+        bhk_details_part2=large_bhk[32000:64000],
+        bhk_details_part3=large_bhk[64000:],
+        building_details="{'Building 1': {'Floors': ['1', '2']}}",
+        summary_of_apartments="{'Total': '10'}",
+        all_parking_details="{'Building 1': {'Parking Type': ['Open Space', 'Closed/Covered']}}",
+        project_status="Active",
+    )
+
+    csv_bytes, csv_cnt = projects_raw_to_csv_bytes([sample])
+    assert csv_cnt == 1
+    csv_rows = list(csv.reader(io.StringIO(csv_bytes.decode("utf-8-sig"))))
+    assert len(csv_rows) == 2
+    assert tuple(csv_rows[0]) == RAW_56_COLUMNS
+    assert len(csv_rows[1]) == 56
+    name_idx = RAW_56_COLUMNS.index("project_name")
+    assert csv_rows[1][name_idx] == 'Project "Alpha", Phase 1\nWing A & B'
+
+    # Recombined bhk_details must parse cleanly as JSON
+    bhk_idx = RAW_56_COLUMNS.index("bhk_details")
+    recombined_bhk = "".join(csv_rows[1][bhk_idx : bhk_idx + 5])
+    assert json.loads(recombined_bhk) == json.loads(large_bhk)
+
+    xlsx_bytes, xlsx_cnt = projects_raw_to_excel_bytes([sample])
+    assert xlsx_cnt == 1
+    wb = load_workbook(io.BytesIO(xlsx_bytes), read_only=True)
+    assert wb.sheetnames == ["RERA_Projects"]
+    ws_rows = list(wb["RERA_Projects"].iter_rows(values_only=True))
+    wb.close()
+    assert len(ws_rows) == 2
+    assert tuple(ws_rows[0]) == RAW_56_COLUMNS
+    assert len(ws_rows[1]) == 56
+
+    # 3. Reject analytics-transformed summary JSON (prevents reproducing incorrect format)
+    bad_sample = ProjectRaw(
+        registration_number="P51900088888",
+        rera_id="P51900088888",
+        bhk_details='{"total_units": 37, "bhk_configurations": "2 BHK", "bhk_wise_min_max_area": "x"}',
+        all_parking_details='{"total_open_parking": 0, "total_parking_slots": 113}',
+    )
+    with pytest.raises(ValueError, match="analytics summary keys detected"):
+        projects_raw_to_csv_bytes([bad_sample], reject_analytics_summary=True)
+
+
+def test_raw_exports_and_job_export_strict_56_columns(db_session):
+    """Verify district, status, single, multi, and all-project CSV/XLSX exports match projects_raw counts."""
+    import csv
+    import io
+    from openpyxl import load_workbook
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.models.models import ProjectRaw
+    from app.services.export_service import RAW_56_COLUMNS
+
+    client = TestClient(app)
+
+    filters_res = client.get("/api/projects/raw/filters")
+    assert filters_res.status_code == 200
+    filters_body = filters_res.json()
+    assert filters_body["columns"] == list(RAW_56_COLUMNS)
+    total_raw = filters_body["total"]
+    assert total_raw == db_session.query(ProjectRaw).count()
+
+    # Test district-wise (Mumbai City, Pune), status-wise (Active), and all-project exports
+    test_cases = [
+        ("district=Mumbai+City", db_session.query(ProjectRaw).filter(ProjectRaw.district.ilike("%Mumbai City%")).count()),
+        ("district=Pune", db_session.query(ProjectRaw).filter(ProjectRaw.district.ilike("%Pune%")).count()),
+        ("status=Active", db_session.query(ProjectRaw).filter(ProjectRaw.project_status.ilike("%Active%")).count()),
+        ("", total_raw),
+    ]
+    for qs, expected_cnt in test_cases:
+        csv_res = client.get(f"/api/projects/raw/export/csv?{qs}")
+        assert csv_res.status_code == 200
+        assert "text/csv" in csv_res.headers.get("content-type", "")
+        assert csv_res.headers.get("x-exported-count") == str(expected_cnt)
+        assert csv_res.headers.get("x-column-count") == "56"
+        csv_rows = list(csv.reader(io.StringIO(csv_res.content.decode("utf-8-sig"))))
+        assert tuple(csv_rows[0]) == RAW_56_COLUMNS
+        assert len(csv_rows) == expected_cnt + 1
+
+        xlsx_res = client.get(f"/api/projects/raw/export/excel?{qs}")
+        assert xlsx_res.status_code == 200
+        assert "spreadsheetml" in xlsx_res.headers.get("content-type", "")
+        assert xlsx_res.headers.get("x-exported-count") == str(expected_cnt)
+        assert xlsx_res.headers.get("x-column-count") == "56"
+        wb = load_workbook(io.BytesIO(xlsx_res.content), read_only=True)
+        assert wb.sheetnames == ["RERA_Projects"]
+        ws_rows = list(wb["RERA_Projects"].iter_rows(values_only=True))
+        wb.close()
+        assert tuple(ws_rows[0]) == RAW_56_COLUMNS
+        assert len(ws_rows) == expected_cnt + 1
+
+    # Single-project and multi-project export
+    two_ids = [r[0] for r in db_session.query(ProjectRaw.rera_id).order_by(ProjectRaw.rera_id.asc()).limit(2).all()]
+    if len(two_ids) == 2:
+        single_res = client.get(f"/api/projects/raw/export/csv?rera_ids={two_ids[0]}")
+        assert single_res.status_code == 200
+        assert single_res.headers.get("x-exported-count") == "1"
+
+        multi_res = client.get(f"/api/projects/raw/export/excel?rera_ids={','.join(two_ids)}")
+        assert multi_res.status_code == 200
+        assert multi_res.headers.get("x-exported-count") == "2"
+
+    # Job export: allow CSV/XLSX only, reject non-CSV/XLSX formats
+    repo = ScraperRepository(db_session)
+    jobs = repo.list_jobs()
+    assert len(jobs) >= 1
+    job_id = jobs[0].job_id
+
+    for fmt in ("csv", "csv-projects", "excel", "xlsx"):
+        res = client.get(f"/api/scraper/jobs/{job_id}/export?format={fmt}")
+        assert res.status_code == 200, f"Unexpected {res.status_code} for format={fmt}: {res.text}"
+        assert res.headers.get("x-column-count") == "56"
+
+    for disallowed in ("json", "sql", "txt", "tsv", "pdf", "html"):
+        bad_res = client.get(f"/api/scraper/jobs/{job_id}/export?format={disallowed}")
+        assert bad_res.status_code == 422
+
+
+def test_ingestion_pipeline_preserves_raw_json_in_projects_raw():
+    """Verify IngestionPipeline writes raw scraped JSON to projects_raw without analytics mutation."""
+    import json
+    from app.database.session import engine
+    from sqlalchemy.orm import sessionmaker
+    from app.models.models import ProjectRaw
+    from app.processing.pipeline import IngestionPipeline
+
+    conn = engine.connect()
+    tx = conn.begin()
+    SessionForTest = sessionmaker(bind=conn)
+    test_db = SessionForTest()
+    try:
+        pipeline = IngestionPipeline(test_db)
+        raw_payload = {
+            "registration_number": "P51999999991",
+            "rera_id": "P51999999991",
+            "date_of_registration": "05-07-2017",
+            "project_name": "Raw Storage Verification",
+            "district": "Mumbai City",
+            "project_district": "Mumbai City",
+            "promoter_details": {"Promoter Type": "Company", "Name of Company": "Raw Builders Pvt Ltd"},
+            "bhk_details": {"Tower A": {"#": ["1"], "Unit Type": ["2 BHK"], "Unit Carpet Area (Sq.Mts)": ["65.0"]}},
+            "building_details": {"#": ["1", "Total"], "Identification of Building/ Wing as per Sanctioned Plan": ["Tower A", "1"]},
+            "summary_of_apartments": {"#": ["1"], "Building Name": ["Tower A"], "Total": "10"},
+            "all_parking_details": {"Building Name : Tower A": {"#": ["1"], "Parking Type": ["Closed/Covered"], "Total No Of Parking": ["20"]}},
+            "project_status": "Active",
+        }
+        project, is_new, _ = pipeline.ingest_project(raw_payload)
+        assert is_new is True
+        assert project.rera_id == "P51999999991"
+        # Analytics table has transformed summary
+        assert "total_parking_slots" in (project.all_parking_details or {})
+
+        # Raw table preserves exact untouched scraped structure
+        raw_row = test_db.query(ProjectRaw).filter(ProjectRaw.rera_id == "P51999999991").one()
+        assert json.loads(raw_row.all_parking_details) == raw_payload["all_parking_details"]
+        assert json.loads(raw_row.bhk_details) == raw_payload["bhk_details"]
+        assert json.loads(raw_row.building_details) == raw_payload["building_details"]
+        assert raw_row.date_of_registration == "05-07-2017"
+    finally:
+        test_db.close()
+        tx.rollback()
+        conn.close()
+
+
+def test_resume_chain_job_export_and_analytics_summary_rejection():
+    """Verify resumed job exports walk resume_from_job_id chain and reject analytics summaries."""
+    import csv
+    import io
+    import json
+    from openpyxl import load_workbook
+    from fastapi.testclient import TestClient
+    from app.database.session import engine, get_db
+    from app.main import app
+    from app.models.models import ProjectRaw, ScrapeJob
+    from app.services.export_service import projects_raw_to_csv_bytes
+    from sqlalchemy.orm import sessionmaker
+    import pytest
+
+    conn = engine.connect()
+    tx = conn.begin()
+    SessionForTest = sessionmaker(bind=conn)
+    test_db = SessionForTest()
+    app.dependency_overrides[get_db] = lambda: test_db
+    client = TestClient(app)
+
+    try:
+        # Pick 3 real clean raw rows from DB
+        sample_rows = (
+            test_db.query(ProjectRaw)
+            .filter(ProjectRaw.building_details.isnot(None))
+            .order_by(ProjectRaw.rera_id.asc())
+            .limit(3)
+            .all()
+        )
+        assert len(sample_rows) == 3
+        rids = [r.rera_id for r in sample_rows]
+
+        parent_job = ScrapeJob(
+            job_id="job-testpar1",
+            district_name="Mumbai City",
+            district_code="519",
+            start_page=1,
+            end_page=2,
+            status="CANCELLED",
+            projects_found=2,
+            projects_extracted=2,
+            summary_json={
+                "project_records": [
+                    {"rera_id": rids[0], "status": "SCRAPED_OK"},
+                    {"rera_id": rids[1], "status": "SCRAPED_OK"},
+                ]
+            },
+        )
+        child_job = ScrapeJob(
+            job_id="job-testchd1",
+            district_name="Mumbai City",
+            district_code="519",
+            start_page=1,
+            end_page=5,
+            status="CANCELLED",
+            projects_found=3,
+            projects_extracted=3,
+            filters_json={"resume_from_job_id": "job-testpar1"},
+            summary_json={
+                "project_records": [
+                    {"rera_id": rids[2], "status": "SCRAPED_OK"},
+                ]
+            },
+        )
+        test_db.add_all([parent_job, child_job])
+        test_db.flush()
+
+        job_res = client.get("/api/scraper/jobs/job-testchd1")
+        assert job_res.status_code == 200
+        assert job_res.json()["exportable_count"] == 3
+
+        csv_res = client.get("/api/scraper/jobs/job-testchd1/export?format=csv")
+        assert csv_res.status_code == 200
+        assert csv_res.headers["x-exported-count"] == "3"
+        assert csv_res.headers["x-column-count"] == "56"
+        parsed_csv = list(csv.reader(io.StringIO(csv_res.content.decode("utf-8-sig"), newline="")))
+        assert len(parsed_csv) == 4
+        assert len(parsed_csv[0]) == 56
+
+        xlsx_res = client.get("/api/scraper/jobs/job-testchd1/export?format=excel")
+        assert xlsx_res.status_code == 200
+        assert xlsx_res.headers["x-exported-count"] == "3"
+        wb = load_workbook(io.BytesIO(xlsx_res.content), read_only=True)
+        try:
+            ws = wb["RERA_Projects"]
+            assert sum(1 for _ in ws.iter_rows(values_only=True)) == 4
+        finally:
+            wb.close()
+
+        # Verify default reject_analytics_summary=True blocks Problem-4 summary JSON
+        bad_row = ProjectRaw(
+            rera_id="P99999999998",
+            registration_number="P99999999998",
+            project_name="Bad Analytics Raw Row",
+            bhk_details=json.dumps({"total_units": 10, "bhk_configurations": "1 BHK"}),
+        )
+        with pytest.raises(ValueError, match="analytics summary keys detected"):
+            projects_raw_to_csv_bytes([bad_row])
+    finally:
+        app.dependency_overrides.clear()
+        test_db.close()
+        tx.rollback()
+        conn.close()
+
+
+

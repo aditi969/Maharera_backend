@@ -113,3 +113,69 @@ CREATE INDEX IF NOT EXISTS idx_projects_completion ON projects(project_completio
 CREATE INDEX IF NOT EXISTS idx_projects_job_id ON projects(scrape_job_id);
 CREATE INDEX IF NOT EXISTS idx_scrape_logs_job_id ON scrape_logs(job_id);
 
+-- 5. Strict 56-Column Raw Projects Table
+CREATE TABLE IF NOT EXISTS projects_raw (
+    registration_number TEXT,
+    date_of_registration TEXT,
+    rera_id VARCHAR(50) PRIMARY KEY,
+    project_location TEXT,
+    project_type TEXT,
+    project_name TEXT,
+    survey_no TEXT,
+    permissible_builtup_area TEXT,
+    sanctioned_builtup_area TEXT,
+    total_land_area TEXT,
+    aggregate_area TEXT,
+    land_area_applied TEXT,
+    project_completion_date_original TEXT,
+    project_completion_date_revised TEXT,
+    longitude TEXT,
+    latitude TEXT,
+    has_investors TEXT,
+    state_ut TEXT,
+    district TEXT,
+    project_district TEXT,
+    taluka TEXT,
+    village TEXT,
+    address TEXT,
+    street_name TEXT,
+    pin_code TEXT,
+    boundaries_east TEXT,
+    boundaries_west TEXT,
+    boundaries_south TEXT,
+    boundaries_north TEXT,
+    boundaries_north_part2 TEXT,
+    promoter_details TEXT,
+    promoter_details_part2 TEXT,
+    promoter_details_part3 TEXT,
+    promoter_details_part4 TEXT,
+    promoter_details_part5 TEXT,
+    bhk_details TEXT,
+    bhk_details_part2 TEXT,
+    bhk_details_part3 TEXT,
+    bhk_details_part4 TEXT,
+    bhk_details_part5 TEXT,
+    building_details TEXT,
+    summary_of_apartments TEXT,
+    past_experience_info TEXT,
+    litigations TEXT,
+    all_parking_details TEXT,
+    bank_name TEXT,
+    ifsc_code TEXT,
+    bank_address TEXT,
+    project_status TEXT,
+    locality TEXT,
+    organization TEXT,
+    last_modified TEXT,
+    commencing_from TEXT,
+    leftmost_date TEXT,
+    ending_with TEXT,
+    cert_date_source TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS ix_projects_raw_registration_number
+    ON projects_raw (registration_number)
+    WHERE registration_number IS NOT NULL AND registration_number <> '';
+CREATE INDEX IF NOT EXISTS ix_projects_raw_district ON projects_raw (district);
+CREATE INDEX IF NOT EXISTS ix_projects_raw_project_status ON projects_raw (project_status);
+

@@ -3,14 +3,12 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 import json
-import re
-import pandas as pd
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
-from app.core.storage import CSV_PROCESSED_DIR, EXCEL_PROCESSED_DIR
+from app.core.storage import TEMP_DIR
 from app.database.session import get_db
 from app.repositories.scraper_repository import ScraperRepository
 from app.schemas.scraper import (
@@ -21,6 +19,12 @@ from app.schemas.scraper import (
     ScrapePreviewRequest,
     ScrapePreviewResponse,
     StartJobRequest,
+)
+from app.services.export_service import (
+    RAW_56_COLUMNS,
+    projects_raw_to_csv_bytes,
+    projects_raw_to_excel_bytes,
+    sanitize_filename_part,
 )
 from app.services.scraper_service import ScraperService
 
@@ -92,7 +96,11 @@ def start_scraping_job(req: StartJobRequest):
         )
 
 
-def _serialize_job(job: Any, latest_warn: Optional[str] = None) -> ScrapeJobResponse:
+def _serialize_job(
+    job: Any,
+    latest_warn: Optional[str] = None,
+    db: Optional[Session] = None,
+) -> ScrapeJobResponse:
     """Convert ScrapeJob ORM object to ScrapeJobResponse with real warning/error context."""
     dto = ScrapeJobResponse.model_validate(job)
     summary = dto.summary_json or {}
@@ -101,6 +109,20 @@ def _serialize_job(job: Any, latest_warn: Optional[str] = None) -> ScrapeJobResp
         or summary.get("latest_warning_or_error")
         or latest_warn
     )
+    if db is not None:
+        from app.models.models import ProjectRaw
+
+        export_ids = _resolve_job_export_rera_ids(db, job)
+        if export_ids:
+            dto.exportable_count = (
+                db.query(ProjectRaw.rera_id)
+                .filter(ProjectRaw.rera_id.in_(export_ids))
+                .count()
+            )
+        else:
+            dto.exportable_count = 0
+    else:
+        dto.exportable_count = dto.projects_extracted or 0
     if dto.status in ("PENDING", "STARTING", "RUNNING", "CANCELLING"):
         dto.completed_at = None
     return dto
@@ -112,7 +134,7 @@ def list_scraping_jobs(db: Session = Depends(get_db)):
     repo = ScraperRepository(db)
     jobs = repo.list_jobs()
     warnings_map = repo.get_latest_warnings_map([j.job_id for j in jobs])
-    return [_serialize_job(j, warnings_map.get(j.job_id)) for j in jobs]
+    return [_serialize_job(j, warnings_map.get(j.job_id), db=db) for j in jobs]
 
 
 @router.delete("/jobs", status_code=status.HTTP_200_OK)
@@ -147,7 +169,7 @@ def get_scraping_job(job_id: str, db: Session = Depends(get_db)):
             detail=f"Scrape job '{job_id}' not found."
         )
     warnings_map = repo.get_latest_warnings_map([job.job_id])
-    return _serialize_job(job, warnings_map.get(job.job_id))
+    return _serialize_job(job, warnings_map.get(job.job_id), db=db)
 
 
 @router.get("/logs/{job_id}", response_model=List[ScrapeLogResponse])
@@ -198,6 +220,121 @@ def retry_scraping_job(job_id: str):
         )
 
 
+_EXTRACTED_RECORD_STATUSES = frozenset({
+    "SCRAPED_OK",
+    "UPDATED_SCRAPED_OK",
+    "UPDATED_RESCRAPED",
+    "UPDATED_RESCRAPPED",
+})
+_COMPLETED_JOB_STATUSES = frozenset({"COMPLETED", "COMPLETED_WITH_ERRORS"})
+
+
+def _get_job_resume_chain(db: Optional[Session], job: Any) -> List[Any]:
+    """Return chronological [root_ancestor, ..., job] along resume_from_job_id links."""
+    chain = [job]
+    if db is None:
+        return chain
+
+    from app.models.models import ScrapeJob
+
+    visited = {getattr(job, "job_id", None)}
+    current = job
+    while len(chain) < 25:
+        filters = getattr(current, "filters_json", None) or {}
+        parent_id = filters.get("resume_from_job_id") or filters.get("resume_checkpoint_job_id")
+        if not parent_id or parent_id in visited:
+            break
+        parent_job = db.query(ScrapeJob).filter(ScrapeJob.job_id == parent_id).first()
+        if not parent_job:
+            break
+        visited.add(parent_id)
+        chain.append(parent_job)
+        current = parent_job
+
+    chain.reverse()
+    return chain
+
+
+def _extract_single_job_records(job: Any) -> List[Dict[str, Any]]:
+    summary = job.summary_json or {}
+    project_records = list(summary.get("project_records") or [])
+    if not project_records and isinstance(summary.get("project_details"), dict):
+        project_records = list(summary["project_details"].values())
+
+    if not project_records:
+        chk_file = TEMP_DIR / f"checkpoint_{job.job_id}.json"
+        if chk_file.exists():
+            try:
+                with open(chk_file, "r", encoding="utf-8") as f:
+                    chk_data = json.load(f)
+                for sp in chk_data.get("scraped_projects") or []:
+                    project_records.append({
+                        "rera_id": sp.get("rera_id") or sp.get("Registration Number"),
+                        "project_name": sp.get("project_name") or sp.get("Project Name"),
+                        "status": "SCRAPED_OK",
+                        "action": "Scraped",
+                    })
+            except Exception:
+                pass
+    return project_records
+
+
+def _extract_job_project_records(job: Any, db: Optional[Session] = None) -> List[Dict[str, Any]]:
+    """Collect deduplicated per-project records across a job's resume chain (oldest -> newest)."""
+    chain = _get_job_resume_chain(db, job)
+    merged: Dict[str, Dict[str, Any]] = {}
+    anonymous_records: List[Dict[str, Any]] = []
+
+    for node in chain:
+        node_completed = str(getattr(node, "status", "") or "").upper() in _COMPLETED_JOB_STATUSES
+        for rec in _extract_single_job_records(node):
+            item = dict(rec)
+            item["_job_completed"] = node_completed
+            item["_source_job_id"] = getattr(node, "job_id", None)
+            rid = str(item.get("rera_id") or "").strip().upper()
+            if not rid:
+                anonymous_records.append(item)
+                continue
+            prev = merged.get(rid)
+            prev_st = str((prev or {}).get("status") or "").upper()
+            new_st = str(item.get("status") or "").upper()
+            # Keep extracted status if a later resume check only skipped unchanged record
+            if prev is not None and prev_st in _EXTRACTED_RECORD_STATUSES and new_st == "UNCHANGED_SKIPPED":
+                continue
+            merged[rid] = item
+
+    return list(merged.values()) + anonymous_records
+
+
+def _resolve_job_export_rera_ids(db: Session, job: Any) -> List[str]:
+    """Resolve the exact deduplicated list of RERA IDs to export for a job (resume-chain aware)."""
+    chain = _get_job_resume_chain(db, job)
+    extracted_ids: List[str] = []
+    seen_extracted = set()
+    skipped_ids: List[str] = []
+    seen_skipped = set()
+
+    for node in chain:
+        node_completed = str(getattr(node, "status", "") or "").upper() in _COMPLETED_JOB_STATUSES
+        for rec in _extract_single_job_records(node):
+            rid = str(rec.get("rera_id") or "").strip().upper()
+            if not rid:
+                continue
+            st = str(rec.get("status") or "").upper()
+            if st in _EXTRACTED_RECORD_STATUSES or (st == "NEW" and node_completed):
+                if rid not in seen_extracted:
+                    seen_extracted.add(rid)
+                    extracted_ids.append(rid)
+            elif st == "UNCHANGED_SKIPPED" and node is job:
+                if rid not in seen_skipped:
+                    seen_skipped.add(rid)
+                    skipped_ids.append(rid)
+
+    if extracted_ids:
+        return extracted_ids
+    return skipped_ids
+
+
 @router.get("/jobs/{job_id}/projects", response_model=JobScrapedDataResponse)
 def get_job_scraped_projects(job_id: str, db: Session = Depends(get_db)):
     """Retrieve full project details and extraction decisions for a scraping job."""
@@ -210,30 +347,7 @@ def get_job_scraped_projects(job_id: str, db: Session = Depends(get_db)):
             detail=f"Scrape job '{job_id}' not found."
         )
 
-    summary = job.summary_json or {}
-    project_records = summary.get("project_records") or []
-    if not project_records and isinstance(summary.get("project_details"), dict):
-        project_records = list(summary["project_details"].values())
-
-    # Also inspect checkpoint file on disk if summary was empty
-    if not project_records:
-        from app.core.storage import TEMP_DIR
-        import json as _json
-        chk_file = TEMP_DIR / f"checkpoint_{job_id}.json"
-        if chk_file.exists():
-            try:
-                with open(chk_file, "r", encoding="utf-8") as f:
-                    chk_data = _json.load(f)
-                    if chk_data.get("scraped_projects"):
-                        for sp in chk_data["scraped_projects"]:
-                            project_records.append({
-                                "rera_id": sp.get("rera_id") or sp.get("Registration Number"),
-                                "project_name": sp.get("project_name") or sp.get("Project Name"),
-                                "status": "SCRAPED_OK",
-                                "action": "Scraped",
-                            })
-            except Exception:
-                pass
+    project_records = _extract_job_project_records(job, db=db)
 
     # Build decision lookup by rera_id
     decisions_by_id: Dict[str, Dict[str, Any]] = {}
@@ -258,9 +372,10 @@ def get_job_scraped_projects(job_id: str, db: Session = Depends(get_db)):
         processed_ids.add(rid)
         p = db_map.get(rid)
         source_status = str(dec.get("status") or "").upper()
+        node_completed = bool(dec.get("_job_completed")) or job.status in ("COMPLETED", "COMPLETED_WITH_ERRORS")
         decision_status = source_status
         if source_status == "NEW":
-            if not (p and job.status in ("COMPLETED", "COMPLETED_WITH_ERRORS")):
+            if not (p and node_completed):
                 continue
             decision_status = "SCRAPED_OK"
         elif source_status == "UPDATED_SCRAPED_OK":
@@ -395,8 +510,6 @@ def get_job_scraped_projects(job_id: str, db: Session = Depends(get_db)):
     export_files = {
         "csv": f"/api/scraper/jobs/{job_id}/export?format=csv",
         "excel": f"/api/scraper/jobs/{job_id}/export?format=excel",
-        "json": f"/api/scraper/jobs/{job_id}/export?format=json",
-        "sql": f"/api/scraper/jobs/{job_id}/export?format=sql",
     }
 
     scraped_count = sum(
@@ -421,147 +534,63 @@ def get_job_scraped_projects(job_id: str, db: Session = Depends(get_db)):
 @router.get("/jobs/{job_id}/export")
 def export_scraping_job_data(
     job_id: str,
-    format: str = Query("csv", pattern="^(csv|excel|xlsx|json|sql)$"),
-    db: Session = Depends(get_db)
+    format: str = Query("csv", pattern="^(csv|csv-projects|excel|xlsx)$"),
+    db: Session = Depends(get_db),
 ):
-    """Export or download complete dataset extracted for a scraping job."""
-    from app.models.models import Project, ScrapeJob
+    """Export validated 56-column raw dataset from projects_raw for a scraping job (CSV or XLSX only)."""
+    from app.models.models import ProjectRaw, ScrapeJob
 
     job = db.query(ScrapeJob).filter(ScrapeJob.job_id == job_id).first()
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
 
-    fmt = "xlsx" if format in ("excel", "xlsx") else format.lower()
+    normalized_fmt = format.lower()
+    fmt = "csv" if normalized_fmt in ("csv", "csv-projects") else "xlsx"
+
     raw_dist = (job.district_name or "").strip()
     clean_dist = (
-        re.sub(r'[^\w\-]+', '_', raw_dist).strip('_')
+        sanitize_filename_part(raw_dist)
         if raw_dist and raw_dist.lower() not in ("all", "all districts", "all / any district", "")
         else ""
     )
-    filters = job.filters_json or {}
-    raw_q = str(filters.get("search_query") or "").strip()
-    raw_pin = str(filters.get("pincode") or "").strip()
-    clean_q = re.sub(r'[^\w\-]+', '_', raw_q).strip('_')[:30] if raw_q else ""
-    clean_pin = re.sub(r'[^\w\-]+', '_', raw_pin).strip('_') if raw_pin else ""
-    scrape_all = bool(filters.get("scrape_all_pages") or not job.end_page or job.end_page <= 0)
-    start_p = job.start_page or 1
-    page_tag = f"{start_p}_to_All" if scrape_all else f"{start_p}_to_{job.end_page}"
 
-    folder_name = (
-        clean_dist
-        if clean_dist
-        else (f"Search_{clean_q}" if clean_q else (f"Pincode_{clean_pin}" if clean_pin else "All_Maharashtra"))
-    )
-    name_parts = []
-    if clean_dist:
-        name_parts.append(clean_dist)
-    if clean_q:
-        name_parts.append(f"Query_{clean_q}")
-    if clean_pin:
-        name_parts.append(f"Pin_{clean_pin}")
-    if not name_parts:
-        name_parts.append("Maharashtra")
-    name_parts.append(f"Pages_{page_tag}")
-    expected_prefix = "_".join(name_parts)
+    rera_ids = _resolve_job_export_rera_ids(db, job)
 
-    # 1. Search disk for generated output files matching THIS job's exact scope/page range
-    search_dirs = [
-        CSV_PROCESSED_DIR / folder_name if fmt in ("csv", "sql") else EXCEL_PROCESSED_DIR / folder_name,
-        CSV_PROCESSED_DIR if fmt in ("csv", "sql") else EXCEL_PROCESSED_DIR,
-    ]
-    for d in search_dirs:
-        if not d.exists():
-            continue
-        for f in d.glob(f"*{job_id}*.{fmt}"):
-            if not f.name.startswith("failed_"):
-                return FileResponse(str(f), filename=f.name, media_type="application/octet-stream")
-
-        exact_file = d / f"{expected_prefix}.{fmt}"
-        if exact_file.exists() and not exact_file.name.startswith("failed_"):
-            return FileResponse(str(exact_file), filename=exact_file.name, media_type="application/octet-stream")
-
-        for f in d.glob(f"*Pages_{page_tag}*.{fmt}"):
-            if f.name.startswith("failed_"):
-                continue
-            if not clean_dist or clean_dist.lower() in f.name.lower():
-                return FileResponse(str(f), filename=f.name, media_type="application/octet-stream")
-
-    # 2. Dynamic generation fallback directly from database
-    summary = job.summary_json or {}
-    project_records = summary.get("project_records") or []
-    rera_ids = [pr.get("rera_id") for pr in project_records if pr.get("rera_id")]
-
-    query = db.query(Project)
+    projects: List[ProjectRaw] = []
     if rera_ids:
-        query = query.filter(Project.rera_id.in_(rera_ids))
-    elif job.district_name and job.district_name.lower() not in ("all", "all / any district", ""):
-        query = query.filter(Project.district.ilike(f"%{job.district_name.strip()}%"))
+        projects = (
+            db.query(ProjectRaw)
+            .filter(ProjectRaw.rera_id.in_(rera_ids))
+            .order_by(ProjectRaw.rera_id.asc())
+            .all()
+        )
+    elif (job.projects_extracted or 0) > 0:
+        query = db.query(ProjectRaw)
+        if clean_dist:
+            query = query.filter(ProjectRaw.district.ilike(f"%{raw_dist}%"))
+        projects = query.order_by(ProjectRaw.rera_id.asc()).all()
 
-    projects = query.all()
+    file_stem = f"MahaRERA_{clean_dist}_{job_id}_raw_56col" if clean_dist else f"MahaRERA_{job_id}_raw_56col"
 
-    rows = []
-    for p in projects:
-        rows.append({
-            "rera_id": p.rera_id,
-            "registration_number": p.registration_number,
-            "project_name": p.project_name,
-            "project_status": p.project_status,
-            "project_type": p.project_type,
-            "district": p.district,
-            "taluka": p.taluka,
-            "locality": p.locality,
-            "address": getattr(p, "address", None),
-            "street_name": getattr(p, "street_name", None),
-            "pin_code": p.pin_code,
-            "promoter_details": p.promoter_details,
-            "project_completion_date_original": str(p.project_completion_date_original or ""),
-            "project_completion_date_revised": str(p.project_completion_date_revised or ""),
-            "bank_name": p.bank_name,
-            "ifsc_code": p.ifsc_code,
-            "bank_address": p.bank_address,
-            "last_modified": p.last_modified,
-            "commencing_from": p.commencing_from,
-            "leftmost_date": p.leftmost_date,
-            "ending_with": p.ending_with,
-            "cert_date_source": getattr(p, "cert_date_source", None),
-            "cert_extraction_status": getattr(p, "cert_extraction_status", None),
-        })
-    df = pd.DataFrame(rows)
+    try:
+        if fmt == "csv":
+            payload_bytes, exported_count = projects_raw_to_csv_bytes(projects)
+            media_type = "text/csv; charset=utf-8"
+            ext = "csv"
+        else:
+            payload_bytes, exported_count = projects_raw_to_excel_bytes(projects)
+            media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            ext = "xlsx"
+    except ValueError as err:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(err)) from err
 
-    if fmt == "csv":
-        csv_bytes = df.to_csv(index=False).encode("utf-8")
-        return Response(
-            content=csv_bytes,
-            media_type="text/csv",
-            headers={"Content-Disposition": f'attachment; filename="MahaRERA_{clean_dist}_{job_id}.csv"'}
-        )
-    elif fmt == "xlsx":
-        import io
-        buf = io.BytesIO()
-        df.to_excel(buf, index=False, engine="openpyxl")
-        buf.seek(0)
-        return Response(
-            content=buf.getvalue(),
-            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            headers={"Content-Disposition": f'attachment; filename="MahaRERA_{clean_dist}_{job_id}.xlsx"'}
-        )
-    elif fmt == "json":
-        return Response(
-            content=json.dumps(rows, indent=2),
-            media_type="application/json",
-            headers={"Content-Disposition": f'attachment; filename="MahaRERA_{clean_dist}_{job_id}.json"'}
-        )
-    else:
-        sql_lines = [f"-- MahaRERA SQL Export for Job {job_id} ({job.district_name})", "BEGIN;"]
-        for p in projects:
-            p_n = (p.project_name or "").replace("'", "''")
-            p_d = (p.district or "").replace("'", "''")
-            p_s = (p.project_status or "").replace("'", "''")
-            sql_lines.append(f"INSERT INTO projects (rera_id, project_name, district, project_status) VALUES ('{p.rera_id}', '{p_n}', '{p_d}', '{p_s}') ON CONFLICT (rera_id) DO NOTHING;")
-        sql_lines.append("COMMIT;")
-        return Response(
-            content="\n".join(sql_lines).encode("utf-8"),
-            media_type="text/plain",
-            headers={"Content-Disposition": f'attachment; filename="MahaRERA_{clean_dist}_{job_id}.sql"'}
-        )
+    return Response(
+        content=payload_bytes,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{file_stem}.{ext}"',
+            "X-Exported-Count": str(exported_count),
+            "X-Column-Count": str(len(RAW_56_COLUMNS)),
+        },
+    )
 

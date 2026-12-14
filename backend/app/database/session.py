@@ -87,3 +87,10 @@ def init_db():
         )).scalar()
         if cur_len is not None and cur_len < 255:
             conn.execute(text("ALTER TABLE projects ALTER COLUMN cert_date_source TYPE VARCHAR(255);"))
+        conn.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_projects_raw_registration_number "
+            "ON projects_raw (registration_number) "
+            "WHERE registration_number IS NOT NULL AND registration_number <> '';"
+        ))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_projects_raw_district ON projects_raw (district);"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_projects_raw_project_status ON projects_raw (project_status);"))

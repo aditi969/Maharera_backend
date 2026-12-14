@@ -170,17 +170,27 @@ class ProjectRepository:
         )
         return [{"project_type": r[0].strip(), "count": r[1]} for r in rows if r[0] and r[0].strip()]
 
-    def get_registration_trend(self) -> List[Dict[str, Any]]:
-        # Group by year-month of registration
-        projects = self.session.query(Project.date_of_registration).filter(
+    def get_registration_trend(
+        self,
+        district: Optional[str] = None,
+        status: Optional[str] = None,
+        granularity: str = "month",
+    ) -> List[Dict[str, Any]]:
+        query = self.session.query(Project.date_of_registration).filter(
             Project.date_of_registration.isnot(None)
-        ).all()
+        )
+        if district and district.strip():
+            query = query.filter(Project.district.ilike(f"%{district.strip()}%"))
+        if status and status.strip():
+            query = query.filter(Project.project_status.ilike(f"%{status.strip()}%"))
 
-        counts = {}
+        projects = query.all()
+        counts: Dict[str, int] = {}
+        fmt = "%Y" if granularity == "year" else "%Y-%m"
         for (d,) in projects:
             if d:
-                ym = d.strftime("%Y-%m")
-                counts[ym] = counts.get(ym, 0) + 1
+                key = d.strftime(fmt)
+                counts[key] = counts.get(key, 0) + 1
 
         sorted_points = sorted(counts.items())
         return [{"period": k, "count": v} for k, v in sorted_points]

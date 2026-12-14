@@ -84,8 +84,17 @@ class ProjectService:
     def get_project_types(self) -> List[Dict[str, Any]]:
         return self.repo.get_project_type_stats()
 
-    def get_registration_trend(self) -> List[Dict[str, Any]]:
-        return self.repo.get_registration_trend()
+    def get_registration_trend(
+        self,
+        district: Optional[str] = None,
+        status: Optional[str] = None,
+        granularity: str = "month",
+    ) -> List[Dict[str, Any]]:
+        return self.repo.get_registration_trend(
+            district=district,
+            status=status,
+            granularity=granularity,
+        )
 
     def get_completion_trend(self) -> List[Dict[str, Any]]:
         return self.repo.get_completion_trend()

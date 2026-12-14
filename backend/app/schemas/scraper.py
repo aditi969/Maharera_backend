@@ -62,6 +62,7 @@ class ScrapeJobResponse(BaseModel):
     projects_found: int = 0
     projects_extracted: int = 0
     projects_failed: int = 0
+    exportable_count: Optional[int] = None
     current_page: int = 1
     certificates_extracted: int = 0
     certificates_failed: int = 0
