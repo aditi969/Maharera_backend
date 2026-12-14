@@ -35,7 +35,7 @@ EXCEL_PROCESSED_DIR = STORAGE_DIR / "excel" / "processed"
 EXCEL_EXPORTS_DIR = STORAGE_DIR / "excel" / "exports"
 
 TEMP_DIR = STORAGE_DIR / "temp"
-LOGS_DIR = PROJECT_ROOT / "logs"
+LOGS_DIR = BACKEND_ROOT / "logs"
 LEGACY_ARCHIVE_DIR = STORAGE_DIR / "archive" / "legacy_sqlite"
 
 

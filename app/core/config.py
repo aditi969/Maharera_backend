@@ -9,9 +9,7 @@ from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _CURRENT_FILE = Path(__file__).resolve()
-_BACKEND_DIR = _CURRENT_FILE.parents[2]   # .../backend
-_PROJECT_ROOT = _CURRENT_FILE.parents[3]  # .../MahaRera_Scapper
-_WORKSPACE_ROOT = _CURRENT_FILE.parents[4] # .../RERA Scraping on Cloud
+_BACKEND_DIR = _CURRENT_FILE.parents[2]
 
 
 class Settings(BaseSettings):
@@ -22,13 +20,7 @@ class Settings(BaseSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=(
-            str(_BACKEND_DIR / ".env"),
-            str(_PROJECT_ROOT / ".env"),
-            str(_WORKSPACE_ROOT / ".env"),
-            ".env",
-            "../.env",
-        ),
+        env_file=str(_BACKEND_DIR / ".env"),
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",

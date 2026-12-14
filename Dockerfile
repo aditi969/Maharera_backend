@@ -3,7 +3,7 @@ FROM python:3.11-slim
 # ── Environment variables ─────────────────────────────────────────────────────
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONPATH="/app:/app/backend:${PYTHONPATH}" \
+    PYTHONPATH="/app" \
     DEBIAN_FRONTEND=noninteractive
 
 # ── System dependencies ──────────────────────────────────────────────────────
@@ -55,9 +55,9 @@ RUN pip install --no-cache-dir --upgrade pip && \
 COPY . .
 
 # Ensure storage directories exist
-RUN mkdir -p /app/storage/csv /app/storage/excel /app/storage/temp /app/storage/logs
+RUN mkdir -p /app/storage/csv /app/storage/excel /app/storage/temp /app/logs
 
 # ── Runtime ─────────────────────────────────────────────────────────────────
 EXPOSE 8000
 
-CMD ["uvicorn", "backend.app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
